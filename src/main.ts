@@ -7,13 +7,14 @@ import {
 } from '@companion-module/base'
 import { GetConfigFields, type ModuleConfig, type ModuleSecrets } from './config.js'
 import { API_BASE, DEFAULT_ROOM, FAILURE_SHOW_MS } from './constants.js'
-import { UpdateVariableDefinitions } from './variables.js'
+import { UpdateVariableDefinitions, variableValues } from './variables.js'
 import { UpgradeScripts } from './upgrades.js'
 import { UpdateActions } from './actions.js'
 import { UpdateFeedbacks } from './feedbacks.js'
 import { UpdatePresets } from './presets.js'
 import { getLanguagesFromAPI, LanguageType } from './languages.js'
-import { StatusSocket, type BroadcastStatus, type StatusSnapshot } from './status.js'
+import { isRoom, type BroadcastStatus, type Room, type RoomSettings } from './api.js'
+import { RoomSocket } from './room.js'
 
 /** An action CaptionKit couldn't carry out, as the buttons show it. */
 export interface ActionFailure {
@@ -32,13 +33,13 @@ export class ModuleInstance extends InstanceBase<ModuleConfig, ModuleSecrets> {
 	apiBase = API_BASE // Where API v3 is
 	inputLanguages: DropdownChoice[] = [] // Spoken languages fetched from the API, for dropdowns and presets
 	outputLanguages: DropdownChoice[] = [] // Translation languages fetched from the API, for dropdowns
-	broadcastLive = false // Latest live flag from the room's status
-	broadcastStatus: BroadcastStatus | null = null // Latest status payload, null when offline
 	lastError: ActionFailure | null = null // The last action that failed, until one succeeds
-	private statusSnapshot = '' // Change-detection key so heartbeats only update variables/feedbacks when something changed
+	private currentRoom: Room | null = null // The room as last heard, null until it has been
+	private connected = false // Whether the room socket is delivering changes as they happen
+	private roomSnapshot = '' // Change-detection key so heartbeats only update variables/feedbacks when something changed
 	private startsPending = 0 // Starts this module has sent that CaptionKit hasn't answered yet
 	private failureTimer: ReturnType<typeof setTimeout> | undefined
-	private statusSocket: StatusSocket | undefined
+	private roomSocket: RoomSocket | undefined
 
 	constructor(internal: unknown) {
 		super(internal)
@@ -47,6 +48,30 @@ export class ModuleInstance extends InstanceBase<ModuleConfig, ModuleSecrets> {
 	/** The room this connection controls and watches. */
 	get room(): string {
 		return this.config.room?.trim() || DEFAULT_ROOM
+	}
+
+	/** Whether a broadcast is running in the room. */
+	get broadcastLive(): boolean {
+		return this.currentRoom?.live ?? false
+	}
+
+	/** The running broadcast, null when the room is offline. */
+	get broadcastStatus(): BroadcastStatus | null {
+		return this.currentRoom?.status ?? null
+	}
+
+	/** The room's saved settings as last heard, null when there are none (or nothing has been heard). */
+	get settings(): RoomSettings | null {
+		return this.currentRoom?.settings ?? null
+	}
+
+	/**
+	 * The room's settings, when they can be trusted to be how the room is
+	 * right now: the room socket is up, so any change has been pushed here.
+	 * Undefined otherwise, and whoever needs them has to ask the API.
+	 */
+	get liveSettings(): RoomSettings | null | undefined {
+		return this.connected && this.currentRoom ? this.currentRoom.settings : undefined
 	}
 
 	/** Whether a start sent from here is still waiting on the dashboard. */
@@ -64,7 +89,7 @@ export class ModuleInstance extends InstanceBase<ModuleConfig, ModuleSecrets> {
 		this.updatePresetDefintions() // export presets
 		this.publishState()
 
-		this.watchStatus()
+		this.watchRoom()
 
 		// Not awaited: the languages only fill in dropdowns and presets, and
 		// shouldn't hold up (or fail) the connection.
@@ -73,8 +98,8 @@ export class ModuleInstance extends InstanceBase<ModuleConfig, ModuleSecrets> {
 
 	// When module gets deleted
 	async destroy(): Promise<void> {
-		this.statusSocket?.stop()
-		this.statusSocket = undefined
+		this.roomSocket?.stop()
+		this.roomSocket = undefined
 		clearTimeout(this.failureTimer)
 		this.log('debug', 'destroy')
 	}
@@ -82,49 +107,76 @@ export class ModuleInstance extends InstanceBase<ModuleConfig, ModuleSecrets> {
 	async configUpdated(config: ModuleConfig, secrets: ModuleSecrets): Promise<void> {
 		this.config = config
 		this.secrets = secrets
-		this.watchStatus()
+		this.watchRoom()
 	}
 
-	/** (Re)open the room's status socket with the current key and room. */
-	watchStatus(): void {
-		this.statusSocket?.stop()
-		this.statusSocket = undefined
+	/** (Re)open the room socket with the current key and room. */
+	watchRoom(): void {
+		this.roomSocket?.stop()
+		this.roomSocket = undefined
 
 		// Whatever was showing belongs to the key and room there were before.
-		this.setRoomStatus({ live: false, status: null })
+		this.connected = false
+		if (this.currentRoom) {
+			this.currentRoom = null
+			this.roomSnapshot = ''
+			this.publishState()
+		}
 
 		if (!this.secrets.key) {
 			this.updateStatus(InstanceStatus.BadConfig, 'Missing API key')
 			return
 		}
 
-		this.statusSocket = new StatusSocket({
+		this.roomSocket = new RoomSocket({
 			key: this.secrets.key,
 			room: this.room,
 			apiBase: this.apiBase,
-			onStatus: (snapshot) => this.setRoomStatus(snapshot),
-			onConnection: (status, message) => this.updateStatus(status, message),
+			onRoom: (room) => this.setRoom(room),
+			onConnection: (status, message) => {
+				// Only a working socket pushes changes; anything else is a
+				// room that was read once and may have changed since.
+				this.connected = status === InstanceStatus.Ok
+				this.updateStatus(status, message)
+			},
 			log: (level, message) => this.log(level, message),
 		})
-		this.statusSocket.start()
+		this.roomSocket.start()
 	}
 
-	/** Take the room's status from the status socket. */
-	setRoomStatus({ live, status }: StatusSnapshot): void {
+	/** Take the room (its settings, name and status) as the room socket heard it. */
+	setRoom(room: Room): void {
+		this.currentRoom = room
+
 		// lastSeen ticks on every heartbeat, so compare only the fields that drive
 		// variables/feedbacks to avoid re-rendering buttons every 30 seconds.
+		const status = room.status
 		const snapshot = JSON.stringify({
-			live,
+			live: room.live,
 			sessionId: status?.sessionId,
 			startedAt: status?.startedAt,
 			options: status?.options,
+			name: room.name,
+			settings: room.settings,
 		})
-		if (snapshot === this.statusSnapshot) return
-		this.statusSnapshot = snapshot
-
-		this.broadcastLive = live
-		this.broadcastStatus = status
+		if (snapshot === this.roomSnapshot) return
+		this.roomSnapshot = snapshot
 		this.publishState()
+	}
+
+	/**
+	 * An action was answered. Changes to a room's settings are answered with
+	 * the room, which is taken straight away rather than waiting for the
+	 * socket to say the same: a button pressed twice in a row then goes by
+	 * what the first press did. Whether the room is live stays the socket's
+	 * to say.
+	 */
+	roomAnswered(answer: unknown): void {
+		if (!isRoom(answer)) return
+		const current = this.currentRoom
+		// An answer about the room there was before a change of settings.
+		if (current && current.id !== answer.id) return
+		this.setRoom({ ...answer, live: current?.live ?? false, status: current?.status ?? null })
 	}
 
 	/** A start has been sent; the answer comes once the dashboard is recording. */
@@ -157,18 +209,9 @@ export class ModuleInstance extends InstanceBase<ModuleConfig, ModuleSecrets> {
 
 	/** Put everything the module knows onto its variables and feedbacks. */
 	private publishState(): void {
-		const status = this.broadcastStatus
-		this.setVariableValues({
-			live: this.broadcastLive,
-			starting: this.starting,
-			status_text: this.broadcastLive ? 'LIVE' : this.starting ? 'STARTING' : 'OFFLINE',
-			language: status?.options.language ?? '',
-			translations: status?.options.translations.join(', ') ?? '',
-			session_id: status?.sessionId ?? '',
-			started_at: status ? new Date(status.startedAt).toLocaleTimeString() : '',
-			last_error: this.lastError?.message ?? '',
-			last_error_code: this.lastError?.code ?? '',
-		})
+		this.setVariableValues(
+			variableValues({ room: this.currentRoom, starting: this.starting, lastError: this.lastError }),
+		)
 		this.checkFeedbacks()
 	}
 
@@ -186,6 +229,7 @@ export class ModuleInstance extends InstanceBase<ModuleConfig, ModuleSecrets> {
 			}
 		}
 		this.updateActions() // export actions
+		this.updateFeedbacks() // export feedbacks
 		this.updatePresetDefintions() // export presets
 		this.log(
 			'debug',

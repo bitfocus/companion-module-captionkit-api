@@ -1,5 +1,5 @@
 // A stand-in for CaptionKit API v3, enough of it for the module: one account
-// with one room ("default"), its settings, start/stop and the status socket.
+// with one room ("default"), its settings, start/stop and the room socket.
 import http from 'node:http'
 import { WebSocketServer } from 'ws'
 
@@ -22,11 +22,22 @@ export const live = (sessionId = 's1') => ({
 
 const apiError = (status, code, message) => ({ status, body: { error: { code, message } } })
 
+const defaultSettings = () => ({
+	visible: true,
+	pending: false,
+	language: 'en',
+	translations: [],
+	audioTranslations: [],
+})
+
 export async function createFakeApi() {
 	const api = {
-		/** What the status socket and GET …/status answer. */
+		/** Whether the room is live, and the broadcast running in it. */
 		current: offline,
-		settings: { visible: true, pending: false, language: 'en', translations: [], audioTranslations: [] },
+		name: 'Main room',
+		settings: defaultSettings(),
+		/** true once the room has been deleted: it is then unknown to everything. */
+		removed: false,
 		/** false makes every WebSocket upgrade fail, as a proxy that blocks them would. */
 		websockets: true,
 		/** false stops the socket answering "ping". */
@@ -45,17 +56,55 @@ export async function createFakeApi() {
 		port: 0,
 		apiBase: '',
 
+		/** The room, as GET /rooms/default answers and the room socket sends. */
+		room() {
+			return {
+				id: 'p',
+				slug: 'default',
+				name: api.name,
+				settings: api.settings,
+				live: api.current.live,
+				status: api.current.status,
+			}
+		},
+
+		/** Tell every open socket how the room is now. */
+		send() {
+			const message = JSON.stringify({ v: 1, type: 'room', room: api.room() })
+			for (const ws of api.sockets) ws.send(message)
+		},
+
 		/** Change the room's status and tell every open socket. */
 		push(snapshot) {
 			api.current = snapshot
-			for (const ws of api.sockets) ws.send(JSON.stringify({ v: 1, type: 'status', ...snapshot }))
+			api.send()
+		},
+
+		/** Change the room's settings, as its dashboard would, and tell every open socket. */
+		change(settings) {
+			api.settings = { ...api.settings, ...settings }
+			api.send()
+		},
+
+		/** Rename the room (its slug stays) and tell every open socket. */
+		rename(name) {
+			api.name = name
+			api.send()
+		},
+
+		/** Delete the room: its sockets are closed, and it is unknown from then on. */
+		remove() {
+			api.removed = true
+			for (const ws of api.sockets) ws.close(4404, 'room_removed')
 		},
 
 		/** Forget what was asked and go back to an offline room with default settings. */
 		reset() {
 			for (const ws of api.sockets) ws.terminate()
 			api.current = offline
-			api.settings = { visible: true, pending: false, language: 'en', translations: [], audioTranslations: [] }
+			api.name = 'Main room'
+			api.settings = defaultSettings()
+			api.removed = false
 			api.websockets = true
 			api.pong = true
 			api.startRefusal = null
@@ -85,33 +134,25 @@ export async function createFakeApi() {
 		},
 	}
 
-	const room = () => ({
-		id: 'p',
-		slug: 'default',
-		name: 'Main room',
-		settings: api.settings,
-		live: api.current.live,
-		status: api.current.status,
-	})
-
 	const authorise = (req, url) => {
 		const header = req.headers.authorization
 		const key = header?.startsWith('Bearer ') ? header.slice(7) : url.searchParams.get('key')
 		if (!key) return apiError(401, 'missing_api_key', 'Send your API key as a bearer token.')
 		if (key !== GOOD_KEY) return apiError(401, 'invalid_api_key', "That API key isn't valid.")
 		const name = decodeURIComponent(url.pathname.split('/')[3] ?? '')
-		if (name && name !== 'default') return apiError(404, 'room_not_found', `No room "${name}" on this account.`)
+		if (name && (name !== 'default' || api.removed)) {
+			return apiError(404, 'room_not_found', `No room "${name}" on this account.`)
+		}
 		return null
 	}
 
 	const answer = async (method, resource, item, body) => {
-		if (!resource && method === 'GET') return { status: 200, body: room() }
-		if (resource === 'status' && method === 'GET') return { status: 200, body: api.current }
+		if (!resource && method === 'GET') return { status: 200, body: api.room() }
 		if (resource === 'settings' && method === 'PATCH') {
-			api.settings = { ...api.settings, ...body }
-			return { status: 200, body: room() }
+			api.change(body)
+			return { status: 200, body: api.room() }
 		}
-		if (resource === 'clear' && method === 'POST') return { status: 200, body: room() }
+		if (resource === 'clear' && method === 'POST') return { status: 200, body: api.room() }
 		if (resource === 'start' && method === 'POST') {
 			if (api.current.live) return apiError(409, 'already_live', 'A broadcast is already running in that room.')
 			if (api.startDelayMs) {
@@ -149,7 +190,8 @@ export async function createFakeApi() {
 				if (body.audio === true) api.settings.audioTranslations = [...without(api.settings.audioTranslations), item]
 				if (body.audio === false) api.settings.audioTranslations = without(api.settings.audioTranslations)
 			}
-			return { status: 200, body: room() }
+			api.send()
+			return { status: 200, body: api.room() }
 		}
 		return apiError(404, 'not_found', 'No such endpoint.')
 	}
@@ -194,7 +236,7 @@ export async function createFakeApi() {
 				api.pings++
 				if (api.pong) ws.send('pong')
 			})
-			ws.send(JSON.stringify({ v: 1, type: 'status', ...api.current }))
+			ws.send(JSON.stringify({ v: 1, type: 'room', room: api.room() }))
 		})
 	})
 

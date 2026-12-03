@@ -38,9 +38,6 @@ const settings = (room: string, body: Record<string, unknown>): ApiRequest => ({
 	body,
 })
 
-/** The path of a room's status: a plain GET, or the status socket. */
-export const statusPath = (room: string): string => roomPath(room, '/status')
-
 /**
  * The v3 request that does what one of the module's signals asks, or null for
  * a signal the module doesn't know.
@@ -66,22 +63,57 @@ export function signalRequest(signal: string, room: string): ApiRequest | null {
 	}
 }
 
-/** A room as the API answers with it: the fields the module reads. */
+// Mirrors BroadcastStatusPayload from the CaptionKit API: the broadcast
+// running in a room. A running broadcast keeps the languages it started with.
+export interface BroadcastStatus {
+	live: boolean
+	sessionId: string
+	accountId: string
+	profileId: string | null
+	startedAt: number
+	lastSeen: number
+	options: {
+		language: string
+		translations: string[]
+		interimResults: boolean
+		profanityFilter: boolean
+		tts?: boolean
+		audioTranslations?: string[]
+		spokenAudio?: boolean
+	}
+}
+
+/** A room's saved settings: the ones the module reads. They apply from the next broadcast. */
+export interface RoomSettings {
+	visible?: boolean
+	pending?: boolean
+	language?: string
+	translations?: string[]
+	audioTranslations?: string[]
+}
+
+/**
+ * A room as the API answers with it, and as every room socket message
+ * carries it. The server judges `live` itself, and `status` is null whenever
+ * the room is offline.
+ */
 export interface Room {
 	id: string
 	slug: string
 	name: string | null
-	settings: {
-		visible?: boolean
-		pending?: boolean
-		language?: string
-		translations?: string[]
-		audioTranslations?: string[]
-	} | null
+	/** Null when the room has no valid settings saved yet. */
+	settings: RoomSettings | null
 	live: boolean
+	status: BroadcastStatus | null
 }
 
-/** The v3 request that reads a room, settings included. */
+/** Whether an answer from the API is a room (settings changes answer with one). */
+export function isRoom(answer: unknown): answer is Room {
+	const room = answer as Partial<Room> | null
+	return !!room && typeof room === 'object' && typeof room.slug === 'string' && 'settings' in room
+}
+
+/** The v3 request that reads a room, settings included. As a WebSocket, the room socket. */
 export function roomRequest(room: string): ApiRequest {
 	return { method: 'GET', path: roomPath(room, '') }
 }

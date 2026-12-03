@@ -1,6 +1,6 @@
 import type { DropdownChoice } from '@companion-module/base'
 
-// CaptionKit API v3: rooms, their settings, start/stop and the status socket.
+// CaptionKit API v3: rooms, their settings, start/stop and the room socket.
 export const API_BASE = 'https://api.getcaptionkit.com/v3'
 
 // The language lists have no v3 endpoint yet; they are public and unchanged on v2.

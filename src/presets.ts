@@ -29,6 +29,19 @@ const starting = {
 	},
 } satisfies PresetFeedback
 
+// One of the room's settings is on: captions hidden, the "Starting soon"
+// message showing, a language chosen.
+const settingOn = (feedbackId: string, options: PresetFeedback['options'] = {}): PresetFeedback => ({
+	feedbackId,
+	options,
+	style: {
+		bgcolor: combineRgb(0, 102, 204),
+		color: combineRgb(255, 255, 255),
+	},
+})
+const hidden = settingOn('captions_hidden')
+const startingSoon = settingOn('starting_soon_message')
+
 // CaptionKit couldn't do what one kind of action asked.
 const failed = (kind: string, text: string): PresetFeedback => ({
 	feedbackId: 'action_failed',
@@ -91,10 +104,10 @@ export function UpdatePresets(self: ModuleInstance): void {
 				size: 14,
 				bgcolor: combineRgb(0, 0, 0),
 				color: combineRgb(255, 255, 255),
-				text: 'Hide / show\\ncaptions',
+				text: 'Hide\\ncaptions',
 			},
 			steps: [{ down: [{ actionId: 'toggle', options: { what: 'visibility' } }], up: [] }],
-			feedbacks: [],
+			feedbacks: [{ ...hidden, style: { ...hidden.style, text: 'Show\\ncaptions' } }],
 		},
 
 		togglePending: {
@@ -105,10 +118,10 @@ export function UpdatePresets(self: ModuleInstance): void {
 				size: 14,
 				bgcolor: combineRgb(0, 0, 0),
 				color: combineRgb(255, 255, 255),
-				text: 'Starting soon\\non / off',
+				text: 'Starting\\nsoon',
 			},
 			steps: [{ down: [{ actionId: 'toggle', options: { what: 'pending' } }], up: [] }],
-			feedbacks: [],
+			feedbacks: [{ ...startingSoon, style: { ...startingSoon.style, text: 'Starting soon\\nON' } }],
 		},
 
 		reloadLanguages: {
@@ -137,8 +150,11 @@ export function UpdatePresets(self: ModuleInstance): void {
 	}
 
 	// Start/stop buttons double as a tally light for the live session, and
-	// the start button shows a start on its way or one that failed.
+	// the start button shows a start on its way or one that failed. The hide
+	// and "Starting soon" buttons light up while theirs is how the room is.
 	const signalFeedbacks: Record<string, PresetFeedback[]> = {
+		'captions:visibility:hide': [hidden],
+		'captions:pending:on': [startingSoon],
 		[START_SIGNAL]: [
 			{ ...starting, style: { ...starting.style, text: 'Starting…' } },
 			live,
@@ -201,7 +217,8 @@ export function UpdatePresets(self: ModuleInstance): void {
 					up: [],
 				},
 			],
-			feedbacks: [],
+			// Lit while it is the language the room will listen for.
+			feedbacks: [settingOn('language_selected', { language: language.id })],
 		}
 
 		presets[language.id] = preset

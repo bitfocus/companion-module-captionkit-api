@@ -1,7 +1,7 @@
-// The status socket (src/status.ts) against a stand-in API.
+// The room socket (src/room.ts) against a stand-in API.
 import { test, before, after, beforeEach, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
-import { StatusSocket } from '../dist/status.js'
+import { RoomSocket } from '../dist/room.js'
 import { createFakeApi, GOOD_KEY, live, offline, sleep, until } from './fake-api.js'
 
 let api
@@ -17,14 +17,14 @@ afterEach(() => {
 	clients = []
 })
 
-/** A status socket on the stand-in API, with timings short enough to test. */
+/** A room socket on the stand-in API, with timings short enough to test. */
 function client(options = {}, timings = {}) {
-	const seen = { statuses: [], connections: [], logs: [] }
-	const socket = new StatusSocket({
+	const seen = { rooms: [], connections: [], logs: [] }
+	const socket = new RoomSocket({
 		key: GOOD_KEY,
 		room: 'default',
 		apiBase: api.apiBase,
-		onStatus: (snapshot) => seen.statuses.push(snapshot),
+		onRoom: (room) => seen.rooms.push(room),
 		onConnection: (status, message) => seen.connections.push({ status, message }),
 		log: (level, message) => seen.logs.push(`${level}: ${message}`),
 		timings: {
@@ -40,7 +40,7 @@ function client(options = {}, timings = {}) {
 	const c = {
 		socket,
 		seen,
-		status: () => seen.statuses.at(-1),
+		room: () => seen.rooms.at(-1),
 		connection: () => seen.connections.at(-1)?.status,
 	}
 	clients.push(c)
@@ -52,22 +52,62 @@ test('connects with the key in a header and is told every change', async () => {
 	c.socket.start()
 	assert.equal(c.connection(), 'connecting')
 
-	await until('the first status', () => c.seen.statuses.length === 1)
-	assert.deepEqual(c.status(), offline)
+	await until('the room', () => c.seen.rooms.length === 1)
+	assert.deepEqual(c.room(), {
+		id: 'p',
+		slug: 'default',
+		name: 'Main room',
+		settings: { visible: true, pending: false, language: 'en', translations: [], audioTranslations: [] },
+		...offline,
+	})
 	assert.equal(c.connection(), 'ok')
 	assert.deepEqual(api.upgrades[0], {
-		path: '/v3/rooms/default/status',
+		path: '/v3/rooms/default',
 		search: '',
 		auth: `Bearer ${GOOD_KEY}`,
 	})
 
 	api.push(live())
-	await until('live', () => c.status().live === true)
-	assert.equal(c.status().status.sessionId, 's1')
+	await until('live', () => c.room().live === true)
+	assert.equal(c.room().status.sessionId, 's1')
 
 	api.push(offline)
-	await until('offline', () => c.status().live === false)
+	await until('offline', () => c.room().live === false)
+	assert.equal(c.room().status, null)
 	assert.equal(api.requests.length, 0, 'nothing is polled while the socket is up')
+})
+
+test("is told when the room's settings or name change, whoever changed them", async () => {
+	const c = client()
+	c.socket.start()
+	await until('the room', () => c.seen.rooms.length === 1)
+
+	api.change({ visible: false })
+	await until('hidden', () => c.room().settings.visible === false)
+
+	api.change({ pending: true, language: 'fr', translations: ['es', 'de'] })
+	await until('the language', () => c.room().settings.language === 'fr')
+	assert.equal(c.room().settings.pending, true)
+	assert.deepEqual(c.room().settings.translations, ['es', 'de'])
+	assert.equal(c.room().settings.visible, false, 'each message is the whole room')
+
+	api.rename('Chapel')
+	await until('the name', () => c.room().name === 'Chapel')
+	assert.equal(api.requests.length, 0)
+})
+
+test('a room that is deleted has its socket closed and becomes a bad config', async () => {
+	const c = client()
+	c.socket.start()
+	await until('the room', () => c.seen.rooms.length === 1)
+
+	api.remove()
+	await until('the failure', () => c.connection() === 'bad_config')
+	assert.match(c.seen.connections.at(-1).message, /No room "default"/)
+
+	// Made again (or the slug given to another room), it is picked back up.
+	api.removed = false
+	await until('the room again', () => c.connection() === 'ok')
 })
 
 test('keeps the socket open with pings', async () => {
@@ -80,12 +120,14 @@ test('keeps the socket open with pings', async () => {
 test('a dropped socket reconnects without reporting a failure', async () => {
 	const c = client()
 	c.socket.start()
-	await until('the first status', () => c.seen.statuses.length === 1)
+	await until('the room', () => c.seen.rooms.length === 1)
 
 	api.current = live('s2')
+	api.settings.visible = false
 	for (const ws of api.sockets) ws.close()
 
-	await until('the status after reconnecting', () => c.status().live === true)
+	await until('the room after reconnecting', () => c.room().live === true)
+	assert.equal(c.room().settings.visible, false, 'what changed while it was away is caught up on')
 	assert.equal(api.upgrades.length, 2)
 	assert.deepEqual(
 		c.seen.connections.map((x) => x.status),
@@ -93,23 +135,27 @@ test('a dropped socket reconnects without reporting a failure', async () => {
 	)
 })
 
-test('a live room that stops sending its status is shown offline', async () => {
+test('a live room that stops being sent is shown offline, settings kept', async () => {
 	api.current = live()
+	api.settings.pending = true
 	const c = client({}, { staleMs: 300 })
 	c.socket.start()
-	await until('live', () => c.status()?.live === true)
-	await until('offline once stale', () => c.status().live === false, 2000)
+	await until('live', () => c.room()?.live === true)
+	await until('offline once stale', () => c.room().live === false, 2000)
+	assert.equal(c.room().status, null)
+	assert.equal(c.room().settings.pending, true)
+	assert.equal(c.room().name, 'Main room')
 	assert.equal(c.connection(), 'ok')
 
 	api.push(live('s3'))
-	await until('live again', () => c.status().live === true)
+	await until('live again', () => c.room().live === true)
 })
 
 test('a socket that hears nothing at all is replaced', async () => {
 	api.pong = false
 	const c = client({}, { silenceMs: 300 })
 	c.socket.start()
-	await until('the first status', () => c.seen.statuses.length === 1)
+	await until('the room', () => c.seen.rooms.length === 1)
 	await until('a second socket', () => api.upgrades.length >= 2, 3000)
 })
 
@@ -117,7 +163,7 @@ test('a refused key is an authentication failure, retried until stopped', async 
 	const c = client({ key: 'ck_wrong' })
 	c.socket.start()
 	await until('the failure', () => c.connection() === 'authentication_failure')
-	assert.equal(c.seen.statuses.length, 0)
+	assert.equal(c.seen.rooms.length, 0)
 	await until('retries', () => api.upgrades.length >= 3)
 
 	c.socket.stop()
@@ -131,19 +177,22 @@ test('an unknown room is a bad config', async () => {
 	c.socket.start()
 	await until('the failure', () => c.connection() === 'bad_config')
 	assert.match(c.seen.connections.at(-1).message, /No room "nope"/)
-	assert.equal(api.upgrades[0].path, '/v3/rooms/nope/status')
+	assert.equal(api.upgrades[0].path, '/v3/rooms/nope')
 })
 
-test('with WebSockets blocked the status comes from a GET at each retry', async () => {
+test('with WebSockets blocked the room comes from a GET at each retry', async () => {
 	api.websockets = false
 	api.current = live('s4')
 	const c = client()
 	c.socket.start()
 	await until('the warning', () => c.connection() === 'unknown_warning')
-	assert.equal(c.status().live, true)
+	assert.equal(c.room().live, true)
+	assert.equal(c.room().settings.visible, true)
 
 	api.current = offline
-	await until('offline, by GET', () => c.status().live === false)
+	api.settings.visible = false
+	await until('offline, by GET', () => c.room().live === false)
+	assert.equal(c.room().settings.visible, false)
 
 	api.websockets = true
 	await until('the socket again', () => c.connection() === 'ok')
@@ -159,7 +208,7 @@ test('an API that is down is a connection failure, and recovers', async () => {
 		await api.listen(api.port)
 	}
 	await until('recovery', () => c.connection() === 'ok', 5000)
-	assert.deepEqual(c.status(), offline)
+	assert.equal(c.room().live, false)
 })
 
 test('starting again (a config change) leaves one socket', async () => {
@@ -167,7 +216,7 @@ test('starting again (a config change) leaves one socket', async () => {
 	c.socket.start()
 	c.socket.start()
 	c.socket.start()
-	await until('the first status', () => c.seen.statuses.length >= 1)
+	await until('the room', () => c.seen.rooms.length >= 1)
 	await sleep(300)
 	assert.equal(api.sockets.size, 1)
 

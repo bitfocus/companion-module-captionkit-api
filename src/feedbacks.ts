@@ -28,6 +28,54 @@ export function UpdateFeedbacks(self: ModuleInstance): void {
 			callback: () => self.starting,
 		},
 
+		captions_hidden: {
+			name: 'Captions are hidden',
+			description: 'On while the room has its captions hidden, whoever hid them.',
+			type: 'boolean',
+			defaultStyle: {
+				bgcolor: combineRgb(0, 102, 204),
+				color: combineRgb(255, 255, 255),
+			},
+			options: [],
+			callback: () => self.settings?.visible === false,
+		},
+
+		starting_soon_message: {
+			name: '"Starting soon" message is on',
+			description: 'On while the room is showing its "Starting soon" message, whoever turned it on.',
+			type: 'boolean',
+			defaultStyle: {
+				bgcolor: combineRgb(0, 102, 204),
+				color: combineRgb(255, 255, 255),
+			},
+			options: [],
+			callback: () => self.settings?.pending === true,
+		},
+
+		language_selected: {
+			name: 'Transcription language is',
+			description:
+				"On while this is the room's transcription language: the one the next caption session will listen for.",
+			type: 'boolean',
+			defaultStyle: {
+				bgcolor: combineRgb(0, 102, 204),
+				color: combineRgb(255, 255, 255),
+			},
+			options: [
+				{
+					id: 'language',
+					type: 'dropdown',
+					label: 'Language',
+					choices: self.inputLanguages,
+					default: 'en',
+				},
+			],
+			callback: (feedback) => {
+				const language = self.settings?.language
+				return language !== undefined && language === feedback.options.language
+			},
+		},
+
 		action_failed: {
 			name: 'Last action failed',
 			description: `On for ${FAILURE_SHOW_MS / 1000} seconds after CaptionKit could not do what a button asked. The reason is in the last_error variable.`,

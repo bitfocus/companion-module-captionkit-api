@@ -1,45 +1,20 @@
 import { InstanceStatus, type LogLevel } from '@companion-module/base'
 import { API_BASE } from './constants.js'
-import { ApiError, apiRequest, statusPath } from './api.js'
+import { ApiError, apiRequest, roomRequest, type Room } from './api.js'
 
-// Mirrors BroadcastStatusPayload from the CaptionKit API. The server applies
-// its own staleness check, so the top-level `live` flag is authoritative and
-// `status` is null whenever the room is offline.
-export interface BroadcastStatus {
-	live: boolean
-	sessionId: string
-	accountId: string
-	profileId: string | null
-	startedAt: number
-	lastSeen: number
-	options: {
-		language: string
-		translations: string[]
-		interimResults: boolean
-		profanityFilter: boolean
-		tts?: boolean
-	}
-}
-
-/** A room's status at one moment: the answer to a GET and every socket message. */
-export interface StatusSnapshot {
-	live: boolean
-	status: BroadcastStatus | null
-}
-
-export interface StatusSocketTimings {
+export interface RoomSocketTimings {
 	/** How often to send "ping". The API closes a socket silent for a minute. */
 	pingMs: number
 	/** A socket that hears nothing for this long (not even a pong) is dead. */
 	silenceMs: number
-	/** A live room sends its status every 30s; without one for this long it is offline. */
+	/** A live room is sent every 30s; without it for this long, the room is offline. */
 	staleMs: number
 	/** Reconnect delays double from the first to the last. */
 	reconnectMinMs: number
 	reconnectMaxMs: number
 }
 
-const DEFAULT_TIMINGS: StatusSocketTimings = {
+const DEFAULT_TIMINGS: RoomSocketTimings = {
 	pingMs: 30_000,
 	silenceMs: 75_000,
 	staleMs: 75_000,
@@ -47,34 +22,39 @@ const DEFAULT_TIMINGS: StatusSocketTimings = {
 	reconnectMaxMs: 30_000,
 }
 
-export interface StatusSocketOptions {
+export interface RoomSocketOptions {
 	key: string
 	room: string
-	/** The room's status: on connect, then on every change. */
-	onStatus: (snapshot: StatusSnapshot) => void
+	/** The room: on connect, then whenever its settings, name or status change. */
+	onRoom: (room: Room) => void
 	/** How the connection to CaptionKit is doing, as Companion shows it. */
 	onConnection: (status: InstanceStatus, message?: string) => void
 	log: (level: LogLevel, message: string) => void
 	/** Where the API is. Tests point this at a local server. */
 	apiBase?: string
-	timings?: Partial<StatusSocketTimings>
+	timings?: Partial<RoomSocketTimings>
 }
 
 /**
- * A room's status, pushed by API v3's status socket
- * (wss://…/v3/rooms/{room}/status).
+ * A room, pushed by API v3's room socket (wss://…/v3/rooms/{room}): its
+ * settings, its name and whether it is live.
  *
- * The first message arrives on connect, then one per change and one every
- * 30 seconds while the room is live. The socket is kept open with a "ping"
- * every 30 seconds and reopened, with a growing delay, whenever it drops.
+ * The first message arrives on connect, then one whenever the room's
+ * settings or name change (whoever changed them) and one every 30 seconds
+ * while the room is live. Each is the whole room. The socket is kept open
+ * with a "ping" every 30 seconds and reopened, with a growing delay,
+ * whenever it drops.
  *
  * When the socket can't be opened at all, the same URL is asked with a plain
  * GET. That says why (a refused key, an unknown room, no network), and if it
- * answers, the status is taken from it: a network that blocks WebSockets
- * still gets the status at each retry.
+ * answers, the room is taken from it: a network that blocks WebSockets still
+ * gets the room at each retry.
+ *
+ * A room that is deleted or renamed has its socket closed by the API. The
+ * next attempt is then refused as an unknown room, which is what is shown.
  */
-export class StatusSocket {
-	private readonly timings: StatusSocketTimings
+export class RoomSocket {
+	private readonly timings: RoomSocketTimings
 	private readonly url: string
 	private ws: WebSocket | undefined
 	private stopped = true
@@ -84,15 +64,17 @@ export class StatusSocket {
 	private attempt = 0
 	// Whether Companion has been told the connection is good since it last failed.
 	private healthy = false
+	// The room as last heard, for showing it offline once it goes quiet.
+	private last: Room | undefined
 	private pingTimer: ReturnType<typeof setInterval> | undefined
 	private silenceTimer: ReturnType<typeof setTimeout> | undefined
 	private staleTimer: ReturnType<typeof setTimeout> | undefined
 	private reconnectTimer: ReturnType<typeof setTimeout> | undefined
 
-	constructor(private readonly options: StatusSocketOptions) {
+	constructor(private readonly options: RoomSocketOptions) {
 		this.timings = { ...DEFAULT_TIMINGS, ...options.timings }
 		const base = (options.apiBase ?? API_BASE).replace(/^http/, 'ws')
-		this.url = `${base}${statusPath(options.room)}`
+		this.url = `${base}${roomRequest(options.room).path}`
 	}
 
 	start(): void {
@@ -108,6 +90,7 @@ export class StatusSocket {
 		this.stopped = true
 		this.run++
 		this.healthy = false
+		this.last = undefined
 		clearTimeout(this.reconnectTimer)
 		clearTimeout(this.staleTimer)
 		this.reconnectTimer = undefined
@@ -147,7 +130,7 @@ export class StatusSocket {
 	private heard(ws: WebSocket, opened: boolean): void {
 		clearTimeout(this.silenceTimer)
 		this.silenceTimer = setTimeout(() => {
-			this.options.log('debug', 'Status socket went silent; reconnecting')
+			this.options.log('debug', 'Room socket went silent; reconnecting')
 			this.dropped(ws, opened)
 		}, this.timings.silenceMs)
 	}
@@ -155,34 +138,37 @@ export class StatusSocket {
 	private receive(data: string): void {
 		if (data === 'pong') return
 
-		let message: (Partial<StatusSnapshot> & { v?: unknown; type?: unknown }) | null
+		let message: { v?: unknown; type?: unknown; room?: Room } | null
 		try {
 			message = JSON.parse(data)
 		} catch {
 			return
 		}
-		if (message?.v !== 1 || message.type !== 'status') return
+		if (message?.v !== 1 || message.type !== 'room' || !message.room) return
 
 		this.attempt = 0
 		if (!this.healthy) {
 			this.healthy = true
 			this.options.onConnection(InstanceStatus.Ok)
 		}
-		this.publish({ live: message.live === true, status: message.status ?? null })
+		this.publish(message.room)
 	}
 
-	private publish(snapshot: StatusSnapshot): void {
+	private publish(heard: Room): void {
+		const room: Room = { ...heard, live: heard.live === true, status: heard.status ?? null }
+		this.last = room
+
 		// A broadcast that dies without ending never says so: its room just
 		// stops sending. So does a connection that is gone for good.
 		clearTimeout(this.staleTimer)
 		this.staleTimer = undefined
-		if (snapshot.live) {
+		if (room.live) {
 			this.staleTimer = setTimeout(() => {
-				this.options.log('warn', 'No status from a live room for a while; showing it as offline')
-				this.options.onStatus({ live: false, status: null })
+				this.options.log('warn', 'Nothing from a live room for a while; showing it as offline')
+				if (this.last) this.options.onRoom({ ...this.last, live: false, status: null })
 			}, this.timings.staleMs)
 		}
-		this.options.onStatus(snapshot)
+		this.options.onRoom(room)
 	}
 
 	/** Let go of the current socket and its timers, without reacting to it. */
@@ -212,7 +198,7 @@ export class StatusSocket {
 			// An open socket that closes is routine (a deploy at CaptionKit, a
 			// network blip), and the next one usually opens straight away.
 			// Companion is only told if that fails.
-			this.options.log('debug', `Status socket closed; reconnecting in ${Math.round(delay / 1000)}s`)
+			this.options.log('debug', `Room socket closed; reconnecting in ${Math.round(delay / 1000)}s`)
 			this.reconnectTimer = setTimeout(() => this.connect(), delay)
 			return
 		}
@@ -236,19 +222,15 @@ export class StatusSocket {
 	private async explain(run: number): Promise<void> {
 		const { key, room, onConnection, log } = this.options
 		try {
-			const snapshot = await apiRequest<StatusSnapshot>(
-				key,
-				{ method: 'GET', path: statusPath(room) },
-				this.options.apiBase,
-			)
+			const answer = await apiRequest<Room>(key, roomRequest(room), this.options.apiBase)
 			if (run !== this.run) return
-			log('warn', 'Status socket could not be opened, though the API answers; checking again at each retry')
-			onConnection(InstanceStatus.UnknownWarning, 'Live status updates unavailable; checking periodically')
-			this.publish({ live: snapshot.live === true, status: snapshot.status ?? null })
+			log('warn', 'Room socket could not be opened, though the API answers; checking again at each retry')
+			onConnection(InstanceStatus.UnknownWarning, 'Live updates unavailable; checking periodically')
+			this.publish(answer)
 		} catch (error) {
 			if (run !== this.run) return
 			if (error instanceof ApiError) {
-				log('error', `CaptionKit refused the status request: ${error.message} (${error.code})`)
+				log('error', `CaptionKit refused the room: ${error.message} (${error.code})`)
 				if (error.isAuthFailure) {
 					onConnection(InstanceStatus.AuthenticationFailure, error.message)
 				} else if (error.code === 'room_not_found') {
@@ -257,7 +239,7 @@ export class StatusSocket {
 					onConnection(InstanceStatus.ConnectionFailure, error.message)
 				}
 			} else {
-				log('error', `CaptionKit could not be reached: ${error}`)
+				log('error', `CaptionKit could not be reached: ${String(error)}`)
 				onConnection(InstanceStatus.ConnectionFailure, 'CaptionKit could not be reached')
 			}
 		}

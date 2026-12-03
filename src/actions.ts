@@ -11,6 +11,7 @@ import {
 	signalRequest,
 	type ApiRequest,
 	type Room,
+	type RoomSettings,
 } from './api.js'
 
 // Refusals that mean the room is already as the button wants it.
@@ -28,7 +29,7 @@ const signalLabel = (signal: string) => SIMPLE_SIGNALS.find((s) => s.id === sign
  * Send a request to the API for an action, log how it went, and show a
  * failure on the buttons. `kind` is what a failure is filed under.
  *
- * The connection status belongs to the status socket, so a refused action
+ * The connection status belongs to the room socket, so a refused action
  * only changes it when the key itself was refused.
  */
 async function send<T = unknown>(
@@ -54,6 +55,7 @@ async function send<T = unknown>(
 		const answer = await apiRequest<T>(self.secrets.key, request, self.apiBase)
 		self.log('debug', `${what}: done`)
 		self.actionSucceeded()
+		self.roomAnswered(answer)
 		return { answer }
 	} catch (error) {
 		if (!(error instanceof ApiError)) {
@@ -93,7 +95,7 @@ async function sendSignal(self: ModuleInstance, signal: string): Promise<Outcome
  * that is still waiting on the dashboard counts as live: stopping calls it
  * off.
  *
- * What the module last heard can be out of date (the status socket was down,
+ * What the module last heard can be out of date (the room socket was down,
  * or a broadcast ended a moment ago), so if CaptionKit says the room was
  * already the other way, the opposite is sent instead.
  */
@@ -111,18 +113,22 @@ async function toggleCaptions(self: ModuleInstance): Promise<void> {
 }
 
 /**
- * Flip one of the room's on/off settings. The status socket doesn't carry
- * settings, so the room is read first to learn which way it is now.
+ * Flip one of the room's on/off settings. The room socket says which way it
+ * is now; while that is down, the room is read first to find out.
  */
 async function toggleSetting(
 	self: ModuleInstance,
-	isOn: (settings: NonNullable<Room['settings']>) => boolean,
+	isOn: (settings: RoomSettings) => boolean,
 	onSignal: string,
 	offSignal: string,
 ): Promise<void> {
-	const { answer } = await send<Room>(self, onSignal, 'Read the room', roomRequest(self.room))
-	if (!answer) return
-	await sendSignal(self, isOn(answer.settings ?? {}) ? offSignal : onSignal)
+	let settings = self.liveSettings
+	if (settings === undefined) {
+		const { answer } = await send<Room>(self, onSignal, 'Read the room', roomRequest(self.room))
+		if (!answer) return
+		settings = answer.settings
+	}
+	await sendSignal(self, isOn(settings ?? {}) ? offSignal : onSignal)
 }
 
 export function UpdateActions(self: ModuleInstance): void {

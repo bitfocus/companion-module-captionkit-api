@@ -5,6 +5,7 @@ import { test, before, after, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { UpdateActions } from '../dist/actions.js'
 import { UpdateFeedbacks } from '../dist/feedbacks.js'
+import { variableValues } from '../dist/variables.js'
 import { FAILURE_SHOW_MS, SIMPLE_SIGNALS } from '../dist/constants.js'
 import { createFakeApi, GOOD_KEY, live, until } from './fake-api.js'
 
@@ -29,6 +30,12 @@ function instance() {
 		inputLanguages: [],
 		outputLanguages: [],
 		broadcastLive: false,
+		// The room's settings as last heard, and (when the room socket is up)
+		// as they can be trusted to be now.
+		settings: null,
+		liveSettings: undefined,
+		answered: [],
+		roomAnswered: (answer) => self.answered.push(answer),
 		startsPending: 0,
 		get starting() {
 			return this.startsPending > 0
@@ -215,7 +222,40 @@ test('toggling captions goes by what CaptionKit says when the module is out of d
 	assert.equal(self.lastError, null)
 })
 
-test('toggling hide/show and starting soon reads the room first', async () => {
+test('toggling hide/show and starting soon goes by the room socket, without reading', async () => {
+	self.liveSettings = { visible: true, pending: false }
+	await run('toggle', { what: 'visibility' })
+	await run('toggle', { what: 'pending' })
+	self.liveSettings = { visible: false, pending: true }
+	await run('toggle', { what: 'visibility' })
+	await run('toggle', { what: 'pending' })
+	// A room with no settings saved yet shows its captions.
+	self.liveSettings = null
+	await run('toggle', { what: 'visibility' })
+	assert.deepEqual(sent(), [
+		'PATCH /v3/rooms/default/settings {"visible":false}',
+		'PATCH /v3/rooms/default/settings {"pending":true}',
+		'PATCH /v3/rooms/default/settings {"visible":true}',
+		'PATCH /v3/rooms/default/settings {"pending":false}',
+		'PATCH /v3/rooms/default/settings {"visible":false}',
+	])
+})
+
+test('a changed setting is answered with the room, which the module takes', async () => {
+	await run('send_signal', { signal: 'captions:visibility:hide' })
+	assert.equal(self.answered.length, 1)
+	assert.equal(self.answered[0].slug, 'default')
+	assert.equal(self.answered[0].settings.visible, false)
+
+	await run('translation_add', { language: 'es', audio: 'keep' })
+	assert.deepEqual(self.answered[1].settings.translations, ['es'])
+
+	// A refused action answers with nothing to take.
+	await run('translation_add', { language: 'xx', audio: 'keep' })
+	assert.equal(self.answered.length, 2)
+})
+
+test('with the room socket down, toggling hide/show and starting soon reads the room first', async () => {
 	await run('toggle', { what: 'visibility' })
 	assert.deepEqual(sent(), ['GET /v3/rooms/default', 'PATCH /v3/rooms/default/settings {"visible":false}'])
 	api.requests.length = 0
@@ -244,4 +284,61 @@ test('the live feedback follows the room', () => {
 	assert.equal(feedback('session_live'), false)
 	self.broadcastLive = true
 	assert.equal(feedback('session_live'), true)
+})
+
+test("the settings feedbacks follow the room's settings", () => {
+	// Nothing heard yet: nothing is lit.
+	assert.equal(feedback('captions_hidden'), false)
+	assert.equal(feedback('starting_soon_message'), false)
+	assert.equal(feedback('language_selected', { language: 'en' }), false)
+
+	self.settings = { visible: false, pending: true, language: 'fr' }
+	assert.equal(feedback('captions_hidden'), true)
+	assert.equal(feedback('starting_soon_message'), true)
+	assert.equal(feedback('language_selected', { language: 'fr' }), true)
+	assert.equal(feedback('language_selected', { language: 'en' }), false)
+
+	self.settings = { visible: true, pending: false, language: 'en' }
+	assert.equal(feedback('captions_hidden'), false)
+	assert.equal(feedback('starting_soon_message'), false)
+	assert.equal(feedback('language_selected', { language: 'en' }), true)
+})
+
+test('the variables show the running broadcast, or else what the room is set to', () => {
+	const room = {
+		id: 'p',
+		slug: 'default',
+		name: 'Main room',
+		settings: { visible: false, pending: true, language: 'fr', translations: ['de', 'it'] },
+		...live(),
+	}
+
+	// Live: the languages the broadcast started with, not the room's next ones.
+	const whileLive = variableValues({ room, starting: false, lastError: null })
+	assert.equal(whileLive.status_text, 'LIVE')
+	assert.equal(whileLive.language, 'en')
+	assert.equal(whileLive.translations, 'es')
+	assert.equal(whileLive.session_id, 's1')
+	assert.equal(whileLive.room_name, 'Main room')
+	assert.equal(whileLive.captions_visible, false)
+	assert.equal(whileLive.starting_soon_message, true)
+
+	const whileOffline = variableValues({ room: { ...room, live: false, status: null }, starting: true, lastError: null })
+	assert.equal(whileOffline.status_text, 'STARTING')
+	assert.equal(whileOffline.language, 'fr')
+	assert.equal(whileOffline.translations, 'de, it')
+	assert.equal(whileOffline.session_id, '')
+
+	// Nothing heard yet, and an action that failed.
+	const unknown = variableValues({
+		room: null,
+		starting: false,
+		lastError: { message: 'No dashboard has signals turned on for that room.', code: 'no_dashboard' },
+	})
+	assert.equal(unknown.status_text, 'OFFLINE')
+	assert.equal(unknown.language, '')
+	assert.equal(unknown.room_name, '')
+	assert.equal(unknown.captions_visible, true)
+	assert.equal(unknown.starting_soon_message, false)
+	assert.equal(unknown.last_error_code, 'no_dashboard')
 })
