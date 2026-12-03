@@ -1,7 +1,129 @@
 import { InstanceStatus } from '@companion-module/base'
 import type { ModuleInstance } from './main.js'
-import { API_BASE, SIMPLE_SIGNALS } from './constants.js'
-import { LanguageType, getLanguagesFromAPI } from './languages.js'
+import { LANGUAGE_KIND, SIMPLE_SIGNALS, START_SIGNAL, STOP_SIGNAL, TRANSLATION_KIND } from './constants.js'
+import {
+	ApiError,
+	addTranslationRequest,
+	apiRequest,
+	languageRequest,
+	removeTranslationRequest,
+	roomRequest,
+	signalRequest,
+	type ApiRequest,
+	type Room,
+} from './api.js'
+
+// Refusals that mean the room is already as the button wants it.
+const HARMLESS_CODES = ['already_live', 'not_live']
+
+/** How a request went: the API's answer, or the code it (or the module) refused with. */
+interface Outcome<T> {
+	answer?: T
+	code?: string
+}
+
+const signalLabel = (signal: string) => SIMPLE_SIGNALS.find((s) => s.id === signal)?.label ?? signal
+
+/**
+ * Send a request to the API for an action, log how it went, and show a
+ * failure on the buttons. `kind` is what a failure is filed under.
+ *
+ * The connection status belongs to the status socket, so a refused action
+ * only changes it when the key itself was refused.
+ */
+async function send<T = unknown>(
+	self: ModuleInstance,
+	kind: string,
+	what: string,
+	request: ApiRequest | null,
+): Promise<Outcome<T>> {
+	const failed = (code: string, message: string): Outcome<T> => {
+		self.log('warn', `${what}: ${message} (${code})`)
+		self.actionFailed({ kind, code, message })
+		return { code }
+	}
+
+	if (!request) {
+		return failed('unknown_action', 'Not something this module can send')
+	}
+	if (!self.secrets.key) {
+		return failed('missing_api_key', 'No API key is set')
+	}
+
+	try {
+		const answer = await apiRequest<T>(self.secrets.key, request, self.apiBase)
+		self.log('debug', `${what}: done`)
+		self.actionSucceeded()
+		return { answer }
+	} catch (error) {
+		if (!(error instanceof ApiError)) {
+			const timedOut = error instanceof Error && error.name === 'TimeoutError'
+			return timedOut
+				? failed('timeout', "CaptionKit didn't answer in time")
+				: failed('unreachable', `CaptionKit could not be reached (${String(error)})`)
+		}
+		if (HARMLESS_CODES.includes(error.code)) {
+			self.log('info', `${what}: ${error.message} (${error.code})`)
+			self.actionSucceeded()
+			return { code: error.code }
+		}
+		if (error.isAuthFailure) {
+			self.updateStatus(InstanceStatus.AuthenticationFailure, error.message)
+		}
+		return failed(error.code, error.message)
+	}
+}
+
+/** Send one of the module's signals. A start shows as starting until it is answered. */
+async function sendSignal(self: ModuleInstance, signal: string): Promise<Outcome<unknown>> {
+	const request = signalRequest(signal, self.room)
+	if (signal !== START_SIGNAL) {
+		return send(self, signal, signalLabel(signal), request)
+	}
+	self.beginStart()
+	try {
+		return await send(self, signal, signalLabel(signal), request)
+	} finally {
+		self.endStart()
+	}
+}
+
+/**
+ * Start captions if the room is offline, stop them if it is live. A start
+ * that is still waiting on the dashboard counts as live: stopping calls it
+ * off.
+ *
+ * What the module last heard can be out of date (the status socket was down,
+ * or a broadcast ended a moment ago), so if CaptionKit says the room was
+ * already the other way, the opposite is sent instead.
+ */
+async function toggleCaptions(self: ModuleInstance): Promise<void> {
+	const starting = self.starting
+	const stop = self.broadcastLive || starting
+	const { code } = await sendSignal(self, stop ? STOP_SIGNAL : START_SIGNAL)
+	if (stop && code === 'not_live' && !starting) {
+		// (Not when it was a start being called off: that start has since
+		// been refused, and the button was pressed to stop it.)
+		await sendSignal(self, START_SIGNAL)
+	} else if (!stop && code === 'already_live') {
+		await sendSignal(self, STOP_SIGNAL)
+	}
+}
+
+/**
+ * Flip one of the room's on/off settings. The status socket doesn't carry
+ * settings, so the room is read first to learn which way it is now.
+ */
+async function toggleSetting(
+	self: ModuleInstance,
+	isOn: (settings: NonNullable<Room['settings']>) => boolean,
+	onSignal: string,
+	offSignal: string,
+): Promise<void> {
+	const { answer } = await send<Room>(self, onSignal, 'Read the room', roomRequest(self.room))
+	if (!answer) return
+	await sendSignal(self, isOn(answer.settings ?? {}) ? offSignal : onSignal)
+}
 
 export function UpdateActions(self: ModuleInstance): void {
 	self.setActionDefinitions({
@@ -13,21 +135,50 @@ export function UpdateActions(self: ModuleInstance): void {
 					type: 'dropdown',
 					label: 'Signal type',
 					choices: SIMPLE_SIGNALS,
-					default: 'captions:stream:start',
+					default: START_SIGNAL,
 				},
 			],
 			callback: async (event) => {
-				const response = await fetch(`${API_BASE}/signal?key=${self.secrets.key}`, {
-					method: 'POST',
-					headers: {
-						'Content-Type': 'application/json',
-					},
-					body: JSON.stringify({ event: event.options.signal }),
-				})
-				if (response.status == 200) {
-					self.updateStatus(InstanceStatus.Ok)
-				} else {
-					self.updateStatus(InstanceStatus.ConnectionFailure)
+				await sendSignal(self, String(event.options.signal))
+			},
+		},
+
+		toggle: {
+			name: 'Toggle',
+			description:
+				'Flip something to the opposite of how it is now. Starting captions needs a dashboard open with Signals turned on.',
+			options: [
+				{
+					id: 'what',
+					type: 'dropdown',
+					label: 'Toggle',
+					choices: [
+						{ id: 'captions', label: 'Start / stop captions' },
+						{ id: 'visibility', label: 'Hide / show captions' },
+						{ id: 'pending', label: '"Starting soon" message on / off' },
+					],
+					default: 'captions',
+				},
+			],
+			callback: async (event) => {
+				switch (event.options.what) {
+					case 'visibility':
+						// Shown unless the room says otherwise.
+						return toggleSetting(
+							self,
+							(settings) => settings.visible === false,
+							'captions:visibility:hide',
+							'captions:visibility:show',
+						)
+					case 'pending':
+						return toggleSetting(
+							self,
+							(settings) => settings.pending === true,
+							'captions:pending:on',
+							'captions:pending:off',
+						)
+					default:
+						return toggleCaptions(self)
 				}
 			},
 		},
@@ -44,21 +195,71 @@ export function UpdateActions(self: ModuleInstance): void {
 				},
 			],
 			callback: async (event) => {
-				const response = await fetch(`${API_BASE}/signal?key=${self.secrets.key}`, {
-					method: 'POST',
-					headers: {
-						'Content-Type': 'application/json',
-					},
-					body: JSON.stringify({
-						event: 'language:select',
-						value: event.options.language,
-					}),
-				})
-				if (response.status == 200) {
-					self.updateStatus(InstanceStatus.Ok)
-				} else {
-					self.updateStatus(InstanceStatus.ConnectionFailure)
-				}
+				const language = String(event.options.language)
+				await send(
+					self,
+					LANGUAGE_KIND,
+					`Set transcription language to ${language}`,
+					languageRequest(self.room, language),
+				)
+			},
+		},
+
+		translation_add: {
+			name: 'Add translation language',
+			description: 'Takes effect from the next time captions start. Adding one that is already there changes nothing.',
+			options: [
+				{
+					id: 'language',
+					type: 'dropdown',
+					label: 'Language',
+					choices: self.outputLanguages,
+					default: 'es',
+				},
+				{
+					id: 'audio',
+					type: 'dropdown',
+					label: 'Spoken audio',
+					choices: [
+						{ id: 'keep', label: 'Leave as it is' },
+						{ id: 'on', label: 'Turn on' },
+						{ id: 'off', label: 'Turn off' },
+					],
+					default: 'keep',
+				},
+			],
+			callback: async (event) => {
+				const language = String(event.options.language)
+				const audio = event.options.audio === 'on' ? true : event.options.audio === 'off' ? false : undefined
+				await send(
+					self,
+					TRANSLATION_KIND,
+					`Add translation language ${language}`,
+					addTranslationRequest(self.room, language, audio),
+				)
+			},
+		},
+
+		translation_remove: {
+			name: 'Remove translation language',
+			description: 'Takes effect from the next time captions start. Its spoken audio is removed with it.',
+			options: [
+				{
+					id: 'language',
+					type: 'dropdown',
+					label: 'Language',
+					choices: self.outputLanguages,
+					default: 'es',
+				},
+			],
+			callback: async (event) => {
+				const language = String(event.options.language)
+				await send(
+					self,
+					TRANSLATION_KIND,
+					`Remove translation language ${language}`,
+					removeTranslationRequest(self.room, language),
+				)
 			},
 		},
 
@@ -66,17 +267,7 @@ export function UpdateActions(self: ModuleInstance): void {
 			name: 'Reload languages',
 			options: [],
 			callback: async () => {
-				try {
-					const languages = await getLanguagesFromAPI(self, LanguageType.INPUT)
-					self.inputLanguages = languages
-					self.updateActions() // export actions
-					self.updatePresetDefintions() // export presets
-					self.updateStatus(InstanceStatus.Ok)
-					self.log('debug', 'Successfully reloaded languages from API')
-				} catch (error) {
-					self.log('error', `Failed to fetch languages from API: ${error}`)
-					self.updateStatus(InstanceStatus.ConnectionFailure)
-				}
+				await self.loadLanguages()
 			},
 		},
 	})

@@ -1,0 +1,247 @@
+// The module's actions and feedbacks (src/actions.ts, src/feedbacks.ts)
+// against a stand-in API, with a stand-in for the module instance: importing
+// the real one (dist/main.js) would start a Companion module.
+import { test, before, after, beforeEach } from 'node:test'
+import assert from 'node:assert/strict'
+import { UpdateActions } from '../dist/actions.js'
+import { UpdateFeedbacks } from '../dist/feedbacks.js'
+import { FAILURE_SHOW_MS, SIMPLE_SIGNALS } from '../dist/constants.js'
+import { createFakeApi, GOOD_KEY, live, until } from './fake-api.js'
+
+let api
+let self
+
+before(async () => {
+	api = await createFakeApi()
+})
+after(async () => api.close())
+beforeEach(() => {
+	api.reset()
+	self = instance()
+})
+
+/** What the actions and feedbacks use of the module instance. */
+function instance() {
+	const self = {
+		secrets: { key: GOOD_KEY },
+		room: 'default',
+		apiBase: api.apiBase,
+		inputLanguages: [],
+		outputLanguages: [],
+		broadcastLive: false,
+		startsPending: 0,
+		get starting() {
+			return this.startsPending > 0
+		},
+		lastError: null,
+		logs: [],
+		connection: null,
+		log: (level, message) => self.logs.push(`${level}: ${message}`),
+		updateStatus: (status) => (self.connection = status),
+		beginStart: () => self.startsPending++,
+		endStart: () => self.startsPending--,
+		actionFailed: (failure) => (self.lastError = { ...failure, at: Date.now() }),
+		actionSucceeded: () => (self.lastError = null),
+		loadLanguages: async () => {},
+		setActionDefinitions: (definitions) => (self.actions = definitions),
+		setFeedbackDefinitions: (definitions) => (self.feedbacks = definitions),
+	}
+	UpdateActions(self)
+	UpdateFeedbacks(self)
+	return self
+}
+
+const run = async (action, options = {}) => self.actions[action].callback({ options })
+const feedback = (id, options = {}) => self.feedbacks[id].callback({ options })
+const sent = () => api.requests.map((r) => `${r.method} ${r.path}${r.body ? ` ${r.body}` : ''}`)
+
+test('every signal is sent as its v3 request, with the key in a header', async () => {
+	const expected = {
+		'captions:stream:start': 'POST /v3/rooms/default/start',
+		'captions:stream:stop': 'POST /v3/rooms/default/stop {"by":"Companion"}',
+		'captions:stream:clear': 'POST /v3/rooms/default/clear',
+		'captions:pending:on': 'PATCH /v3/rooms/default/settings {"pending":true}',
+		'captions:pending:off': 'PATCH /v3/rooms/default/settings {"pending":false}',
+		'captions:visibility:hide': 'PATCH /v3/rooms/default/settings {"visible":false}',
+		'captions:visibility:show': 'PATCH /v3/rooms/default/settings {"visible":true}',
+	}
+	assert.deepEqual(SIMPLE_SIGNALS.map((s) => s.id).sort(), Object.keys(expected).sort())
+
+	for (const [signal, request] of Object.entries(expected)) {
+		api.reset()
+		if (signal === 'captions:stream:stop') api.current = live()
+		await run('send_signal', { signal })
+		assert.deepEqual(sent(), [request], signal)
+		assert.equal(api.requests[0].auth, `Bearer ${GOOD_KEY}`)
+		assert.equal(api.requests[0].search, '', 'the key is never in the URL')
+		assert.equal(self.lastError, null, signal)
+	}
+})
+
+test('the room in the connection settings is the one addressed', async () => {
+	self.room = 'main hall'
+	await run('send_signal', { signal: 'captions:stream:clear' })
+	assert.deepEqual(sent(), ['POST /v3/rooms/main%20hall/clear'])
+	assert.equal(self.lastError.code, 'room_not_found')
+})
+
+test('setting the language and the translations', async () => {
+	await run('language_select', { language: 'en-US' })
+	await run('translation_add', { language: 'es', audio: 'keep' })
+	await run('translation_add', { language: 'fr', audio: 'on' })
+	await run('translation_add', { language: 'es', audio: 'off' })
+	await run('translation_remove', { language: 'fr' })
+	assert.deepEqual(sent(), [
+		'PATCH /v3/rooms/default/settings {"language":"en-US"}',
+		'PUT /v3/rooms/default/translations/es',
+		'PUT /v3/rooms/default/translations/fr {"audio":true}',
+		'PUT /v3/rooms/default/translations/es {"audio":false}',
+		'DELETE /v3/rooms/default/translations/fr',
+	])
+	assert.deepEqual(api.settings.translations, ['es'])
+	assert.equal(self.lastError, null)
+})
+
+test('a start shows as starting until it is answered', async () => {
+	api.startDelayMs = 200
+	const started = run('send_signal', { signal: 'captions:stream:start' })
+	await until('starting', () => self.starting)
+	assert.equal(feedback('session_starting'), true)
+	await started
+	assert.equal(self.starting, false)
+	assert.equal(feedback('session_starting'), false)
+	assert.equal(self.lastError, null)
+})
+
+test('a refused start says why, and stops showing as starting', async () => {
+	api.startRefusal = 'no_dashboard'
+	await run('send_signal', { signal: 'captions:stream:start' })
+	assert.equal(self.starting, false)
+	assert.equal(self.lastError.kind, 'captions:stream:start')
+	assert.equal(self.lastError.code, 'no_dashboard')
+	assert.match(self.lastError.message, /No dashboard has signals turned on/)
+	assert.equal(self.connection, null, "a refused action isn't a failed connection")
+
+	assert.equal(feedback('action_failed', { kind: 'any' }), true)
+	assert.equal(feedback('action_failed', { kind: 'captions:stream:start' }), true)
+	assert.equal(feedback('action_failed', { kind: 'captions:stream:stop' }), false)
+
+	// The feedback is a flash; the reason stays until an action succeeds.
+	self.lastError.at -= FAILURE_SHOW_MS
+	assert.equal(feedback('action_failed', { kind: 'any' }), false)
+	await run('send_signal', { signal: 'captions:stream:clear' })
+	assert.equal(self.lastError, null)
+})
+
+test('starting what is live, or stopping what is not, is not a failure', async () => {
+	await run('send_signal', { signal: 'captions:stream:stop' })
+	assert.equal(self.lastError, null)
+	api.current = live()
+	await run('send_signal', { signal: 'captions:stream:start' })
+	assert.equal(self.lastError, null)
+	assert.ok(self.logs.some((line) => line.startsWith('info:') && line.includes('already_live')))
+})
+
+test('a refused key is an authentication failure', async () => {
+	self.secrets.key = 'ck_wrong'
+	await run('send_signal', { signal: 'captions:stream:clear' })
+	assert.equal(self.lastError.code, 'invalid_api_key')
+	assert.equal(self.connection, 'authentication_failure')
+})
+
+test('no key, and an API that cannot be reached, are failures too', async () => {
+	self.secrets.key = ''
+	await run('send_signal', { signal: 'captions:stream:clear' })
+	assert.equal(self.lastError.code, 'missing_api_key')
+	assert.equal(api.requests.length, 0)
+
+	self.secrets.key = GOOD_KEY
+	self.apiBase = 'http://127.0.0.1:1/v3'
+	await run('language_select', { language: 'en' })
+	assert.equal(self.lastError.kind, 'language')
+	assert.equal(self.lastError.code, 'unreachable')
+})
+
+test('a language CaptionKit does not translate to is a failed translation', async () => {
+	await run('translation_add', { language: 'xx', audio: 'keep' })
+	assert.equal(self.lastError.kind, 'translation')
+	assert.equal(self.lastError.code, 'unknown_language')
+})
+
+test('toggling captions starts an offline room and stops a live one', async () => {
+	await run('toggle', { what: 'captions' })
+	assert.deepEqual(sent(), ['POST /v3/rooms/default/start'])
+	assert.equal(api.current.live, true)
+
+	self.broadcastLive = true
+	api.requests.length = 0
+	await run('toggle', { what: 'captions' })
+	assert.deepEqual(sent(), ['POST /v3/rooms/default/stop {"by":"Companion"}'])
+	assert.equal(api.current.live, false)
+})
+
+test('toggling captions while a start is on its way calls it off', async () => {
+	api.startDelayMs = 300
+	const started = run('toggle', { what: 'captions' })
+	await until('the start reaching the API', () => self.starting && api.pendingStart)
+	api.requests.length = 0
+	await run('toggle', { what: 'captions' })
+	assert.deepEqual(sent(), ['POST /v3/rooms/default/stop {"by":"Companion"}'])
+	await started
+	assert.equal(api.current.live, false)
+	// The start was refused as cancelled, which is what the button asked for.
+	assert.equal(self.lastError?.code, 'cancelled')
+})
+
+test('a stop that finds a start already refused does not start again', async () => {
+	self.startsPending = 1
+	await run('toggle', { what: 'captions' })
+	assert.deepEqual(sent(), ['POST /v3/rooms/default/stop {"by":"Companion"}'])
+})
+
+test('toggling captions goes by what CaptionKit says when the module is out of date', async () => {
+	// The module thinks the room is offline; it is live.
+	api.current = live()
+	await run('toggle', { what: 'captions' })
+	assert.deepEqual(sent(), ['POST /v3/rooms/default/start', 'POST /v3/rooms/default/stop {"by":"Companion"}'])
+	assert.equal(api.current.live, false)
+
+	// The module thinks the room is live; it is offline.
+	self.broadcastLive = true
+	api.requests.length = 0
+	await run('toggle', { what: 'captions' })
+	assert.deepEqual(sent(), ['POST /v3/rooms/default/stop {"by":"Companion"}', 'POST /v3/rooms/default/start'])
+	assert.equal(api.current.live, true)
+	assert.equal(self.lastError, null)
+})
+
+test('toggling hide/show and starting soon reads the room first', async () => {
+	await run('toggle', { what: 'visibility' })
+	assert.deepEqual(sent(), ['GET /v3/rooms/default', 'PATCH /v3/rooms/default/settings {"visible":false}'])
+	api.requests.length = 0
+	await run('toggle', { what: 'visibility' })
+	assert.deepEqual(sent(), ['GET /v3/rooms/default', 'PATCH /v3/rooms/default/settings {"visible":true}'])
+
+	api.requests.length = 0
+	await run('toggle', { what: 'pending' })
+	await run('toggle', { what: 'pending' })
+	assert.deepEqual(sent(), [
+		'GET /v3/rooms/default',
+		'PATCH /v3/rooms/default/settings {"pending":true}',
+		'GET /v3/rooms/default',
+		'PATCH /v3/rooms/default/settings {"pending":false}',
+	])
+})
+
+test('a toggle that cannot read the room changes nothing', async () => {
+	self.room = 'nope'
+	await run('toggle', { what: 'visibility' })
+	assert.deepEqual(sent(), ['GET /v3/rooms/nope'])
+	assert.equal(self.lastError.code, 'room_not_found')
+})
+
+test('the live feedback follows the room', () => {
+	assert.equal(feedback('session_live'), false)
+	self.broadcastLive = true
+	assert.equal(feedback('session_live'), true)
+})

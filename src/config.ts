@@ -1,8 +1,9 @@
 import { type SomeCompanionConfigField } from '@companion-module/base'
+import { DEFAULT_ROOM } from './constants.js'
 
 export interface ModuleConfig {
 	key?: string // Only when upgrading from a version that had the key in config - will be moved to secrets
-	pollInterval?: number // Status poll interval in seconds
+	room?: string // The room to control: its slug or id. Empty means the main room.
 }
 
 export interface ModuleSecrets {
@@ -31,12 +32,11 @@ export function GetConfigFields(): SomeCompanionConfigField[] {
 			width: 12,
 		},
 		{
-			type: 'number',
-			id: 'pollInterval',
-			label: 'Status poll interval (seconds)',
-			default: 5,
-			min: 2,
-			max: 60,
+			type: 'textinput',
+			id: 'room',
+			label: 'Room',
+			tooltip: `The room this connection controls and watches, by its slug. Your main room is "${DEFAULT_ROOM}".`,
+			default: DEFAULT_ROOM,
 			width: 6,
 		},
 	]

@@ -1,6 +1,44 @@
-import { type CompanionPresetDefinition, type CompanionPresetDefinitions, combineRgb } from '@companion-module/base'
+import {
+	type CompanionPresetDefinition,
+	type CompanionPresetDefinitions,
+	type CompanionPresetFeedback,
+	combineRgb,
+} from '@companion-module/base'
 import type { ModuleInstance } from './main.js'
-import { SIMPLE_SIGNALS } from './constants.js'
+import { SIMPLE_SIGNALS, START_SIGNAL, STOP_SIGNAL } from './constants.js'
+
+type PresetFeedback = CompanionPresetFeedback
+
+// The room is live: the tally light.
+const live = {
+	feedbackId: 'session_live',
+	options: {},
+	style: {
+		bgcolor: combineRgb(204, 0, 0),
+		color: combineRgb(255, 255, 255),
+	},
+} satisfies PresetFeedback
+
+// A start sent from here is waiting on the dashboard.
+const starting = {
+	feedbackId: 'session_starting',
+	options: {},
+	style: {
+		bgcolor: combineRgb(255, 170, 0),
+		color: combineRgb(0, 0, 0),
+	},
+} satisfies PresetFeedback
+
+// CaptionKit couldn't do what one kind of action asked.
+const failed = (kind: string, text: string): PresetFeedback => ({
+	feedbackId: 'action_failed',
+	options: { kind },
+	style: {
+		bgcolor: combineRgb(255, 255, 255),
+		color: combineRgb(204, 0, 0),
+		text,
+	},
+})
 
 export function UpdatePresets(self: ModuleInstance): void {
 	const presets: CompanionPresetDefinitions = {
@@ -21,16 +59,56 @@ export function UpdatePresets(self: ModuleInstance): void {
 				},
 			],
 			feedbacks: [
-				{
-					feedbackId: 'session_live',
-					options: {},
-					style: {
-						bgcolor: combineRgb(204, 0, 0),
-						color: combineRgb(255, 255, 255),
-						text: 'Captions\\nLIVE',
-					},
-				},
+				// Later feedbacks win, so live shows over starting.
+				{ ...starting, style: { ...starting.style, text: 'Captions\\nSTARTING' } },
+				{ ...live, style: { ...live.style, text: 'Captions\\nLIVE' } },
 			],
+		},
+
+		toggleCaptions: {
+			type: 'button',
+			category: 'Toggles',
+			name: 'Start / stop captions',
+			style: {
+				size: 14,
+				bgcolor: combineRgb(0, 0, 0),
+				color: combineRgb(255, 255, 255),
+				text: 'Start\\ncaptions',
+			},
+			steps: [{ down: [{ actionId: 'toggle', options: { what: 'captions' } }], up: [] }],
+			feedbacks: [
+				{ ...starting, style: { ...starting.style, text: 'Starting…' } },
+				{ ...live, style: { ...live.style, text: 'Stop\\ncaptions' } },
+				failed(START_SIGNAL, 'Start\\nfailed'),
+			],
+		},
+
+		toggleVisibility: {
+			type: 'button',
+			category: 'Toggles',
+			name: 'Hide / show captions',
+			style: {
+				size: 14,
+				bgcolor: combineRgb(0, 0, 0),
+				color: combineRgb(255, 255, 255),
+				text: 'Hide / show\\ncaptions',
+			},
+			steps: [{ down: [{ actionId: 'toggle', options: { what: 'visibility' } }], up: [] }],
+			feedbacks: [],
+		},
+
+		togglePending: {
+			type: 'button',
+			category: 'Toggles',
+			name: 'Starting soon on / off',
+			style: {
+				size: 14,
+				bgcolor: combineRgb(0, 0, 0),
+				color: combineRgb(255, 255, 255),
+				text: 'Starting soon\\non / off',
+			},
+			steps: [{ down: [{ actionId: 'toggle', options: { what: 'pending' } }], up: [] }],
+			feedbacks: [],
 		},
 
 		reloadLanguages: {
@@ -58,8 +136,16 @@ export function UpdatePresets(self: ModuleInstance): void {
 		},
 	}
 
-	// Start/stop buttons double as a tally light for the live session
-	const liveTallySignals = ['captions:stream:start', 'captions:stream:stop']
+	// Start/stop buttons double as a tally light for the live session, and
+	// the start button shows a start on its way or one that failed.
+	const signalFeedbacks: Record<string, PresetFeedback[]> = {
+		[START_SIGNAL]: [
+			{ ...starting, style: { ...starting.style, text: 'Starting…' } },
+			live,
+			failed(START_SIGNAL, 'Start\\nfailed'),
+		],
+		[STOP_SIGNAL]: [live],
+	}
 
 	for (const signal of SIMPLE_SIGNALS) {
 		const preset: CompanionPresetDefinition = {
@@ -85,18 +171,7 @@ export function UpdatePresets(self: ModuleInstance): void {
 					up: [],
 				},
 			],
-			feedbacks: liveTallySignals.includes(signal.id as string)
-				? [
-						{
-							feedbackId: 'session_live',
-							options: {},
-							style: {
-								bgcolor: combineRgb(204, 0, 0),
-								color: combineRgb(255, 255, 255),
-							},
-						},
-					]
-				: [],
+			feedbacks: signalFeedbacks[signal.id] ?? [],
 		}
 		presets[signal.id] = preset
 	}

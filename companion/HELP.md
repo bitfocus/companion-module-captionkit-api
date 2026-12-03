@@ -11,18 +11,48 @@ To get started, [create an API key](https://docs.captionkit.io/en/articles/10172
 CaptionKit dashboard. Then, in Companion, add this module under Connections, and in the connection configuration
 paste the API key.
 
-There are CaptionKit presets provided for all signals, or you can use the "Send signal" and "Set transcription
-language" actions as part of more complex buttons.
+There are CaptionKit presets provided for all signals, or you can use the actions as part of more complex buttons:
+
+- **Send signal** — start, stop or clear captions, hide or show them, and turn the "Starting soon" message on or off.
+- **Toggle** — one button for start/stop, hide/show or "Starting soon" on/off. It does the opposite of how things
+  are now.
+- **Set transcription language** — the language being spoken.
+- **Add translation language** / **Remove translation language** — change which languages captions are translated
+  into, and whether a translation is also spoken. Language changes take effect the next time captions start.
+
+### Rooms
+
+Each connection controls and watches one room. Leave **Room** as `default` in the connection settings for your
+main room, or enter another room's slug. To control several rooms, add a connection for each.
+
+### What the buttons do
+
+The module talks to CaptionKit's API v3, so everything except starting happens on CaptionKit's servers and works
+whether or not a dashboard is open. Starting captions still needs a dashboard open with **Signals** turned on for
+the room, because that is where the audio comes from. A start can take up to about 25 seconds to be confirmed.
+
+### When a button can't do what it asked
+
+If CaptionKit can't do what a button asked (no dashboard to start on, the plan's hours are used up, a language your
+plan doesn't include), the module tells you:
+
+- **Last action failed** feedback — on for 10 seconds after a failure. It can watch every action or just one, so a
+  start button can flash when its own start fails. The start presets do this.
+- `last_error` and `last_error_code` variables — why the last action failed. They empty once an action succeeds.
+- The reason is also written to the module's log in Companion.
 
 ### Live session status
 
-The module polls your account's caption session status (every 5 seconds by default — configurable in the
-connection settings) and exposes it as feedbacks and variables:
+The module holds a connection open to CaptionKit and is told the moment the room goes live or offline. That is
+exposed as feedbacks and variables:
 
 - **Caption session is live** feedback — turns a button red while captions are running. The "Caption status"
   preset gives you a ready-made tally button, and the start/stop caption presets light up while live.
-- Variables for the session status (`status_text`, `language`, `translations`, `session_id`, `started_at`)
-  that you can place on any button label.
+- **Captions are starting** feedback — on from when you press start until the dashboard confirms it is recording
+  (or says why it couldn't). The start presets turn amber while this is on. It only knows about starts sent from
+  this Companion connection.
+- Variables for the session status (`status_text`, `starting`, `language`, `translations`, `session_id`,
+  `started_at`) that you can place on any button label. `status_text` is `LIVE`, `STARTING` or `OFFLINE`.
 
 ### Major Changes
 
@@ -30,3 +60,6 @@ connection settings) and exposes it as feedbacks and variables:
 - v1.1.x - Obtain list of input languages from CaptionKit's API, rather than them being hard-coded
 - v1.2.x - Live caption session status: status polling, feedbacks, variables and a status preset; API calls
   now target api.captionkit.com
+- v1.3.x - Uses CaptionKit API v3: live status is pushed over a WebSocket instead of polled and a connection can
+  target any room. New toggle and translation actions, and feedbacks and variables that show a start on its way
+  and why an action failed
