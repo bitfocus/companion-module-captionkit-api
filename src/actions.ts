@@ -21,7 +21,7 @@ import {
 	type Room,
 	type RoomSettings,
 } from './api.js'
-import { sceneFields, sceneFromOptions } from './scene.js'
+import { sceneFields, sceneFromOptions, sceneLanguages } from './scene.js'
 
 // Refusals that mean the room is already as the button wants it.
 const HARMLESS_CODES = ['already_live', 'not_live']
@@ -282,7 +282,7 @@ export function UpdateActions(self: ModuleInstance): void {
 			name: 'Set language scene',
 			description:
 				'Sets the transcription language, the translation languages and which of them are spoken, in one go: the languages for one kind of service on one button. The two lists replace what the room has, so leave them empty for none. Takes effect from the next time captions start.',
-			options: sceneFields(self.inputLanguages, self.outputLanguages, 'Leave as it is'),
+			options: sceneFields(sceneLanguages(self), 'Leave as it is'),
 			callback: async (event) => {
 				await send(
 					self,

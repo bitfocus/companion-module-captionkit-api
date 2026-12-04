@@ -14,10 +14,13 @@ import type { LanguageScene, RoomSettings } from './api.js'
 // The transcription language choice that leaves it out of the scene.
 const ANY_LANGUAGE = 'keep'
 
-/** The fields that describe a scene. `anyLanguage` labels the choice that leaves the transcription language out. */
+/**
+ * The fields that describe a scene. `anyLanguage` labels the choice that
+ * leaves the transcription language out. Only languages with a voice are
+ * offered as spoken audio.
+ */
 export function sceneFields(
-	input: DropdownChoice[],
-	output: DropdownChoice[],
+	languages: { input: DropdownChoice[]; output: DropdownChoice[]; audio: DropdownChoice[] },
 	anyLanguage: string,
 ): (CompanionInputFieldDropdown | CompanionInputFieldMultiDropdown)[] {
 	return [
@@ -25,14 +28,14 @@ export function sceneFields(
 			id: 'language',
 			type: 'dropdown',
 			label: 'Transcription language',
-			choices: [{ id: ANY_LANGUAGE, label: anyLanguage }, ...input],
+			choices: [{ id: ANY_LANGUAGE, label: anyLanguage }, ...languages.input],
 			default: ANY_LANGUAGE,
 		},
 		{
 			id: 'translations',
 			type: 'multidropdown',
 			label: 'Translation languages',
-			choices: output,
+			choices: languages.output,
 			default: [],
 		},
 		{
@@ -40,10 +43,19 @@ export function sceneFields(
 			type: 'multidropdown',
 			label: 'Spoken audio',
 			tooltip: 'Translations that are also spoken. Each one is translated too, whether or not it is in the list above.',
-			choices: output,
+			choices: languages.audio,
 			default: [],
 		},
 	]
+}
+
+/** The language choices a scene's fields offer, from the module instance. */
+export function sceneLanguages(self: {
+	inputLanguages: DropdownChoice[]
+	outputLanguages: DropdownChoice[]
+	audioLanguages: DropdownChoice[]
+}): { input: DropdownChoice[]; output: DropdownChoice[]; audio: DropdownChoice[] } {
+	return { input: self.inputLanguages, output: self.outputLanguages, audio: self.audioLanguages }
 }
 
 const list = (value: unknown): string[] => (Array.isArray(value) ? [...new Set(value.map(String))] : [])

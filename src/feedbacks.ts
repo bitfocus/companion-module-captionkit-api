@@ -1,6 +1,6 @@
 import { combineRgb } from '@companion-module/base'
 import type { ModuleInstance } from './main.js'
-import { sceneFields, sceneFromOptions, sceneIsActive } from './scene.js'
+import { sceneFields, sceneFromOptions, sceneIsActive, sceneLanguages } from './scene.js'
 import { FAILURE_SHOW_MS, LANGUAGE_KIND, LANGUAGES_KIND, SIMPLE_SIGNALS, TRANSLATION_KIND } from './constants.js'
 
 export function UpdateFeedbacks(self: ModuleInstance): void {
@@ -86,7 +86,7 @@ export function UpdateFeedbacks(self: ModuleInstance): void {
 				bgcolor: combineRgb(0, 102, 204),
 				color: combineRgb(255, 255, 255),
 			},
-			options: sceneFields(self.inputLanguages, self.outputLanguages, 'Any'),
+			options: sceneFields(sceneLanguages(self), 'Any'),
 			callback: (feedback) => sceneIsActive(sceneFromOptions(feedback.options), self.settings),
 		},
 

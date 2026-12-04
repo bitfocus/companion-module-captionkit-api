@@ -7,6 +7,7 @@ import { UpdateActions } from '../dist/actions.js'
 import { UpdateFeedbacks } from '../dist/feedbacks.js'
 import { variableValues } from '../dist/variables.js'
 import { FAILURE_SHOW_MS, SIMPLE_SIGNALS } from '../dist/constants.js'
+import { getLanguagesFromAPI } from '../dist/languages.js'
 import { createFakeApi, GOOD_KEY, live, until } from './fake-api.js'
 
 let api
@@ -29,6 +30,7 @@ function instance() {
 		apiBase: api.apiBase,
 		inputLanguages: [],
 		outputLanguages: [],
+		audioLanguages: [],
 		broadcastLive: false,
 		// The room's settings as last heard, and (when the room socket is up)
 		// as they can be trusted to be now.
@@ -107,6 +109,48 @@ test('setting the language and the translations', async () => {
 	])
 	assert.deepEqual(api.settings.translations, ['es'])
 	assert.equal(self.lastError, null)
+})
+
+test('the languages come from the API, sorted by what each can be used for', async () => {
+	const languages = await getLanguagesFromAPI(GOOD_KEY, api.apiBase)
+	assert.deepEqual(sent(), ['GET /v3/languages'])
+	assert.deepEqual(
+		languages.input.map((l) => l.id),
+		['en', 'es', 'mi', 'multi'],
+	)
+	assert.deepEqual(
+		languages.output.map((l) => l.id),
+		['en', 'es', 'mi', 'bi'],
+	)
+	assert.deepEqual(languages.audio, [
+		{ id: 'en', label: 'English' },
+		{ id: 'es', label: 'Spanish' },
+	])
+
+	await assert.rejects(getLanguagesFromAPI('ck_wrong', api.apiBase), { code: 'invalid_api_key' })
+})
+
+test('a scene offers only the languages with a voice as spoken audio', () => {
+	self.inputLanguages = [{ id: 'en', label: 'English' }]
+	self.outputLanguages = [
+		{ id: 'es', label: 'Spanish' },
+		{ id: 'mi', label: 'Māori' },
+	]
+	self.audioLanguages = [{ id: 'es', label: 'Spanish' }]
+	UpdateActions(self)
+	const [language, translations, audio] = self.actions.languages_set.options
+	assert.deepEqual(
+		language.choices.map((c) => c.id),
+		['keep', 'en'],
+	)
+	assert.deepEqual(
+		translations.choices.map((c) => c.id),
+		['es', 'mi'],
+	)
+	assert.deepEqual(
+		audio.choices.map((c) => c.id),
+		['es'],
+	)
 })
 
 test('setting a language scene replaces both lists', async () => {

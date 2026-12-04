@@ -30,6 +30,15 @@ const defaultSettings = () => ({
 	audioTranslations: [],
 })
 
+/** GET /v3/languages: a few, one of each kind. */
+export const LANGUAGES = [
+	{ code: 'en', name: 'English', nativeName: 'English', transcription: true, translation: true, audio: true },
+	{ code: 'es', name: 'Spanish', nativeName: 'Español', transcription: true, translation: true, audio: true },
+	{ code: 'mi', name: 'Māori', nativeName: 'Māori', transcription: true, translation: true, audio: false },
+	{ code: 'bi', name: 'Bislama', nativeName: 'Bislama', transcription: false, translation: true, audio: false },
+	{ code: 'multi', name: 'Bilingual', nativeName: 'Bilingual', transcription: true, translation: false, audio: false },
+]
+
 export async function createFakeApi() {
 	const api = {
 		/** Whether the room is live, and the broadcast running in it. */
@@ -139,7 +148,8 @@ export async function createFakeApi() {
 		const key = header?.startsWith('Bearer ') ? header.slice(7) : url.searchParams.get('key')
 		if (!key) return apiError(401, 'missing_api_key', 'Send your API key as a bearer token.')
 		if (key !== GOOD_KEY) return apiError(401, 'invalid_api_key', "That API key isn't valid.")
-		const name = decodeURIComponent(url.pathname.split('/')[3] ?? '')
+		const [, , collection, room] = url.pathname.split('/')
+		const name = collection === 'rooms' ? decodeURIComponent(room ?? '') : ''
 		if (name && (name !== 'default' || api.removed)) {
 			return apiError(404, 'room_not_found', `No room "${name}" on this account.`)
 		}
@@ -208,8 +218,12 @@ export async function createFakeApi() {
 				auth: req.headers.authorization,
 				body: text,
 			})
-			const [, , , , resource, item] = url.pathname.split('/').map(decodeURIComponent)
-			const result = authorise(req, url) ?? (await answer(req.method, resource, item, text ? JSON.parse(text) : {}))
+			const [, , collection, , resource, item] = url.pathname.split('/').map(decodeURIComponent)
+			const result =
+				authorise(req, url) ??
+				(collection === 'languages'
+					? { status: 200, body: { data: LANGUAGES } }
+					: await answer(req.method, resource, item, text ? JSON.parse(text) : {}))
 			res.writeHead(result.status, { 'Content-Type': 'application/json' })
 			res.end(JSON.stringify(result.body))
 		})()

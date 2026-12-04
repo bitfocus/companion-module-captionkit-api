@@ -13,7 +13,7 @@ import { UpdateActions } from './actions.js'
 import { UpdateFeedbacks } from './feedbacks.js'
 import { UpdatePresets } from './presets.js'
 import { sceneOfRoom } from './scene.js'
-import { getLanguagesFromAPI, LanguageType } from './languages.js'
+import { getLanguagesFromAPI } from './languages.js'
 import { isRoom, type BroadcastStatus, type Room, type RoomSettings } from './api.js'
 import { RoomSocket } from './room.js'
 
@@ -34,6 +34,7 @@ export class ModuleInstance extends InstanceBase<ModuleConfig, ModuleSecrets> {
 	apiBase = API_BASE // Where API v3 is
 	inputLanguages: DropdownChoice[] = [] // Spoken languages fetched from the API, for dropdowns
 	outputLanguages: DropdownChoice[] = [] // Translation languages fetched from the API, for dropdowns
+	audioLanguages: DropdownChoice[] = [] // The translation languages that can also be spoken
 	lastError: ActionFailure | null = null // The last action that failed, until one succeeds
 	private currentRoom: Room | null = null // The room as last heard, null until it has been
 	private connected = false // Whether the room socket is delivering changes as they happen
@@ -110,6 +111,8 @@ export class ModuleInstance extends InstanceBase<ModuleConfig, ModuleSecrets> {
 		this.config = config
 		this.secrets = secrets
 		this.watchRoom()
+		// The languages are read with the key, which may be new.
+		void this.loadLanguages()
 	}
 
 	/** (Re)open the room socket with the current key and room. */
@@ -226,23 +229,23 @@ export class ModuleInstance extends InstanceBase<ModuleConfig, ModuleSecrets> {
 
 	/** Fetch the language lists and rebuild what shows them. */
 	async loadLanguages(): Promise<void> {
-		const [input, output] = await Promise.allSettled([
-			getLanguagesFromAPI(LanguageType.INPUT),
-			getLanguagesFromAPI(LanguageType.OUTPUT),
-		])
-		if (input.status === 'fulfilled') this.inputLanguages = input.value
-		if (output.status === 'fulfilled') this.outputLanguages = output.value
-		for (const result of [input, output]) {
-			if (result.status === 'rejected') {
-				this.log('error', `Failed to fetch languages from API: ${result.reason}`)
-			}
+		// Without a key there is nothing to ask with; the connection says so.
+		if (!this.secrets.key) return
+		try {
+			const languages = await getLanguagesFromAPI(this.secrets.key, this.apiBase)
+			this.inputLanguages = languages.input
+			this.outputLanguages = languages.output
+			this.audioLanguages = languages.audio
+		} catch (error) {
+			// What was loaded before stays; buttons keep the codes they were given.
+			this.log('error', `Failed to fetch languages from API: ${error instanceof Error ? error.message : String(error)}`)
+			return
 		}
 		this.updateActions() // export actions
 		this.updateFeedbacks() // export feedbacks
-		this.updatePresetDefintions() // export presets
 		this.log(
 			'debug',
-			`Loaded ${this.inputLanguages.length} spoken and ${this.outputLanguages.length} translation languages`,
+			`Loaded ${this.inputLanguages.length} spoken and ${this.outputLanguages.length} translation languages (${this.audioLanguages.length} with audio)`,
 		)
 	}
 
