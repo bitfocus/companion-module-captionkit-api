@@ -28,4 +28,22 @@ export const UpgradeScripts: CompanionStaticUpgradeScript<ModuleConfig, ModuleSe
 			updatedFeedbacks: [],
 		}
 	},
+	// "Toggle Captions" (builds from before v1.3) became the "Toggle" action,
+	// which also toggles hide/show and "Starting soon".
+	function (
+		_context: CompanionUpgradeContext<ModuleConfig>,
+		props: CompanionStaticUpgradeProps<ModuleConfig, ModuleSecrets>,
+	): CompanionStaticUpgradeResult<ModuleConfig, ModuleSecrets> {
+		const updatedActions = props.actions.filter((action) => action.actionId === 'toggle_captions')
+		for (const action of updatedActions) {
+			action.actionId = 'toggle'
+			action.options = { what: 'captions' }
+		}
+		return {
+			updatedConfig: null,
+			updatedSecrets: null,
+			updatedActions,
+			updatedFeedbacks: [],
+		}
+	},
 ]
