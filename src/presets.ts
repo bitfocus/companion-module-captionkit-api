@@ -8,13 +8,20 @@ import type { ModuleInstance } from './main.js'
 import { LANGUAGES_KIND, SIMPLE_SIGNALS, START_SIGNAL, STOP_SIGNAL } from './constants.js'
 import { sceneOfRoom, sceneOptions } from './scene.js'
 import {
+	ICON_CLEAR,
+	ICON_HIDDEN,
+	ICON_HIDE,
 	ICON_NONE,
+	ICON_SHOW,
+	ICON_STANDBY,
+	ICON_STANDBY_WHITE,
 	ICON_START,
 	ICON_STARTING_MUTED,
 	ICON_STATUS_OFF,
 	ICON_STATUS_ON,
 	ICON_STOP,
 	ICON_STOP_RED,
+	ICON_VISIBLE,
 } from './icons.js'
 
 type PresetFeedback = CompanionPresetFeedback
@@ -50,7 +57,12 @@ const settingOn = (feedbackId: string, options: PresetFeedback['options'] = {}):
 	},
 })
 const hidden = settingOn('captions_hidden')
-const startingSoon = settingOn('starting_soon_message')
+// "Starting soon" has a colour of its own: the standby green.
+const startingSoonOn = settingOn('starting_soon_message')
+const startingSoon: PresetFeedback = {
+	...startingSoonOn,
+	style: { ...startingSoonOn.style, bgcolor: combineRgb(5, 150, 105) },
+}
 
 // CaptionKit couldn't do what one kind of action asked.
 const failed = (kind: string, text: string): PresetFeedback => ({
@@ -130,10 +142,12 @@ export function UpdatePresets(self: ModuleInstance): void {
 				size: 14,
 				bgcolor: combineRgb(0, 0, 0),
 				color: combineRgb(255, 255, 255),
-				text: 'Hide\\ncaptions',
+				text: '',
+				png64: ICON_VISIBLE,
 			},
 			steps: [{ down: [{ actionId: 'toggle', options: { what: 'visibility' } }], up: [] }],
-			feedbacks: [{ ...hidden, style: { ...hidden.style, text: 'Show\\ncaptions' } }],
+			// Hidden captions are the state to notice, so they get the tally red.
+			feedbacks: [withIcon({ ...hidden, style: { ...hidden.style, bgcolor: live.style.bgcolor } }, ICON_HIDDEN)],
 		},
 
 		togglePending: {
@@ -144,10 +158,11 @@ export function UpdatePresets(self: ModuleInstance): void {
 				size: 14,
 				bgcolor: combineRgb(0, 0, 0),
 				color: combineRgb(255, 255, 255),
-				text: 'Starting\\nsoon',
+				text: '',
+				png64: ICON_STANDBY,
 			},
 			steps: [{ down: [{ actionId: 'toggle', options: { what: 'pending' } }], up: [] }],
-			feedbacks: [{ ...startingSoon, style: { ...startingSoon.style, text: 'Starting soon\\nON' } }],
+			feedbacks: [withIcon(startingSoon, ICON_STANDBY_WHITE)],
 		},
 
 		reloadLanguages: {
@@ -175,17 +190,20 @@ export function UpdatePresets(self: ModuleInstance): void {
 		},
 	}
 
-	// The hide and "Starting soon" buttons light up while theirs is how the
-	// room is. The start button shows a start that failed.
+	// The "Starting soon" button lights up while the message is showing. The
+	// start button shows a start that failed.
 	const signalFeedbacks: Record<string, PresetFeedback[]> = {
-		'captions:visibility:hide': [hidden],
-		'captions:pending:on': [startingSoon],
+		'captions:pending:on': [withIcon(startingSoon, ICON_STANDBY_WHITE)],
 		[START_SIGNAL]: [insteadOfIcon(failed(START_SIGNAL, 'Start\\nfailed'))],
 	}
-	// The start and stop buttons are their icons, which carry their own labels.
+	// These buttons are their icons, which carry their own labels.
 	const signalIcons: Record<string, string> = {
 		[START_SIGNAL]: ICON_START,
 		[STOP_SIGNAL]: ICON_STOP_RED,
+		'captions:stream:clear': ICON_CLEAR,
+		'captions:pending:on': ICON_STANDBY,
+		'captions:visibility:hide': ICON_HIDE,
+		'captions:visibility:show': ICON_SHOW,
 	}
 
 	for (const signal of SIMPLE_SIGNALS) {

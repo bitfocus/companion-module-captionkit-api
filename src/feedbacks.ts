@@ -46,7 +46,7 @@ export function UpdateFeedbacks(self: ModuleInstance): void {
 			description: 'On while the room is showing its "Starting soon" message, whoever turned it on.',
 			type: 'boolean',
 			defaultStyle: {
-				bgcolor: combineRgb(0, 102, 204),
+				bgcolor: combineRgb(5, 150, 105),
 				color: combineRgb(255, 255, 255),
 			},
 			options: [],
