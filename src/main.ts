@@ -12,6 +12,7 @@ import { UpgradeScripts } from './upgrades.js'
 import { UpdateActions } from './actions.js'
 import { UpdateFeedbacks } from './feedbacks.js'
 import { UpdatePresets } from './presets.js'
+import { sceneOfRoom } from './scene.js'
 import { getLanguagesFromAPI, LanguageType } from './languages.js'
 import { isRoom, type BroadcastStatus, type Room, type RoomSettings } from './api.js'
 import { RoomSocket } from './room.js'
@@ -31,12 +32,13 @@ export class ModuleInstance extends InstanceBase<ModuleConfig, ModuleSecrets> {
 	config!: ModuleConfig // Setup in init()
 	secrets!: ModuleSecrets // Setup in init()
 	apiBase = API_BASE // Where API v3 is
-	inputLanguages: DropdownChoice[] = [] // Spoken languages fetched from the API, for dropdowns and presets
+	inputLanguages: DropdownChoice[] = [] // Spoken languages fetched from the API, for dropdowns
 	outputLanguages: DropdownChoice[] = [] // Translation languages fetched from the API, for dropdowns
 	lastError: ActionFailure | null = null // The last action that failed, until one succeeds
 	private currentRoom: Room | null = null // The room as last heard, null until it has been
 	private connected = false // Whether the room socket is delivering changes as they happen
 	private roomSnapshot = '' // Change-detection key so heartbeats only update variables/feedbacks when something changed
+	private sceneSnapshot = 'null' // The room's languages as the scene preset last showed them
 	private startsPending = 0 // Starts this module has sent that CaptionKit hasn't answered yet
 	private failureTimer: ReturnType<typeof setTimeout> | undefined
 	private roomSocket: RoomSocket | undefined
@@ -91,7 +93,7 @@ export class ModuleInstance extends InstanceBase<ModuleConfig, ModuleSecrets> {
 
 		this.watchRoom()
 
-		// Not awaited: the languages only fill in dropdowns and presets, and
+		// Not awaited: the languages only fill in dropdowns, and
 		// shouldn't hold up (or fail) the connection.
 		void this.loadLanguages()
 	}
@@ -213,6 +215,13 @@ export class ModuleInstance extends InstanceBase<ModuleConfig, ModuleSecrets> {
 			variableValues({ room: this.currentRoom, starting: this.starting, lastError: this.lastError }),
 		)
 		this.checkFeedbacks()
+
+		// The scene preset is the room's languages as they are now.
+		const scene = JSON.stringify(sceneOfRoom(this.settings))
+		if (scene !== this.sceneSnapshot) {
+			this.sceneSnapshot = scene
+			this.updatePresetDefintions()
+		}
 	}
 
 	/** Fetch the language lists and rebuild what shows them. */

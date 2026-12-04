@@ -109,6 +109,23 @@ test('setting the language and the translations', async () => {
 	assert.equal(self.lastError, null)
 })
 
+test('setting a language scene replaces both lists', async () => {
+	await run('translation_add', { language: 'ko', audio: 'on' })
+	api.requests.length = 0
+
+	// A spoken language is translated to as well, listed or not.
+	await run('languages_set', { language: 'en-US', translations: ['es', 'fr'], audio: ['fr', 'de'] })
+	// The transcription language can be left alone, and empty lists clear the room's.
+	await run('languages_set', { language: 'keep', translations: [], audio: [] })
+	assert.deepEqual(sent(), [
+		'PATCH /v3/rooms/default/settings {"language":"en-US","translations":["es","fr","de"],"audioTranslations":["fr","de"]}',
+		'PATCH /v3/rooms/default/settings {"translations":[],"audioTranslations":[]}',
+	])
+	assert.equal(api.settings.language, 'en-US')
+	assert.deepEqual(api.settings.translations, [])
+	assert.equal(self.lastError, null)
+})
+
 test('a start shows as starting until it is answered', async () => {
 	api.startDelayMs = 200
 	const started = run('send_signal', { signal: 'captions:stream:start' })
@@ -302,6 +319,26 @@ test("the settings feedbacks follow the room's settings", () => {
 	assert.equal(feedback('captions_hidden'), false)
 	assert.equal(feedback('starting_soon_message'), false)
 	assert.equal(feedback('language_selected', { language: 'en' }), true)
+})
+
+test("the scene feedback is on while the room's languages are exactly the scene's", () => {
+	const scene = { language: 'en', translations: ['es', 'fr'], audio: ['es'] }
+	assert.equal(feedback('languages_active', scene), false)
+
+	// The order of a list doesn't matter.
+	self.settings = { language: 'en', translations: ['fr', 'es'], audioTranslations: ['es'] }
+	assert.equal(feedback('languages_active', scene), true)
+	// A scene that leaves the transcription language alone matches any.
+	assert.equal(feedback('languages_active', { ...scene, language: 'keep' }), true)
+	// A spoken language counts as a translation, listed or not.
+	assert.equal(feedback('languages_active', { language: 'en', translations: ['fr'], audio: ['es'] }), true)
+
+	assert.equal(feedback('languages_active', { ...scene, language: 'de' }), false)
+	assert.equal(feedback('languages_active', { ...scene, translations: ['es'] }), false)
+	assert.equal(feedback('languages_active', { ...scene, audio: [] }), false)
+
+	self.settings = { language: 'en', translations: ['es', 'fr', 'ko'], audioTranslations: ['es'] }
+	assert.equal(feedback('languages_active', scene), false)
 })
 
 test('the variables show the running broadcast, or else what the room is set to', () => {

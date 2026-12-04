@@ -32,6 +32,7 @@ export const STOP_SIGNAL = 'captions:stream:stop'
 // a signal's id, or one of these.
 export const LANGUAGE_KIND = 'language'
 export const TRANSLATION_KIND = 'translation'
+export const LANGUAGES_KIND = 'languages'
 
 // How long the "action failed" feedback stays on after a failure.
 export const FAILURE_SHOW_MS = 10_000

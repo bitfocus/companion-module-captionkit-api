@@ -140,6 +140,23 @@ export function languageRequest(room: string, language: string): ApiRequest {
 	return settings(room, { language })
 }
 
+/** All of a room's languages, set together. Every spoken language has to be one of the translations. */
+export interface LanguageScene {
+	/** The transcription language; left out, the room's stays as it is. */
+	language?: string
+	translations: string[]
+	audioTranslations: string[]
+}
+
+/** The v3 request that sets all of a room's languages at once. The two lists replace the room's own. */
+export function languagesRequest(room: string, scene: LanguageScene): ApiRequest {
+	return settings(room, {
+		...(scene.language === undefined ? {} : { language: scene.language }),
+		translations: scene.translations,
+		audioTranslations: scene.audioTranslations,
+	})
+}
+
 /**
  * Send one request to API v3 as the account the key belongs to. Resolves with
  * the answer's JSON; rejects with an ApiError when the API refuses, or with

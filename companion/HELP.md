@@ -19,6 +19,9 @@ There are CaptionKit presets provided for all signals, or you can use the action
 - **Set transcription language** — the language being spoken.
 - **Add translation language** / **Remove translation language** — change which languages captions are translated
   into, and whether a translation is also spoken. Language changes take effect the next time captions start.
+- **Set language scene** — the transcription language, the translation languages and the spoken ones, set together
+  by one button. Use it for the languages of one kind of service (a Spanish service, a youth service) that you
+  switch to as a whole. It replaces the room's translation lists rather than adding to them.
 
 ### Rooms
 
@@ -55,8 +58,11 @@ exposed as feedbacks and variables:
   this Companion connection.
 - **Captions are hidden** and **"Starting soon" message is on** feedbacks — on while the room is that way. The
   hide/show and "Starting soon" presets use them, so a toggle button shows which way it will go.
-- **Transcription language is** feedback — on while the room is set to the language you choose. The language
-  presets light up for the current one.
+- **Transcription language is** feedback — on while the room is set to the language you choose.
+- **Language scene is active** feedback — on while the room's languages are exactly the ones you choose, so a
+  scene button shows when its scene is the one in use. The "Language scenes" preset is the room's languages as they
+  are right now: set the room up for a service in the dashboard, drop the preset on a page, and repeat for the next
+  service.
 - Variables for the session status (`status_text`, `starting`, `session_id`, `started_at`) that you can place on
   any button label. `status_text` is `LIVE`, `STARTING` or `OFFLINE`.
 - Variables for the room: `room_name`, `captions_visible`, `starting_soon_message`, `language` and

@@ -5,7 +5,8 @@ import {
 	combineRgb,
 } from '@companion-module/base'
 import type { ModuleInstance } from './main.js'
-import { SIMPLE_SIGNALS, START_SIGNAL, STOP_SIGNAL } from './constants.js'
+import { LANGUAGES_KIND, SIMPLE_SIGNALS, START_SIGNAL, STOP_SIGNAL } from './constants.js'
+import { sceneOfRoom, sceneOptions } from './scene.js'
 
 type PresetFeedback = CompanionPresetFeedback
 
@@ -30,7 +31,7 @@ const starting = {
 } satisfies PresetFeedback
 
 // One of the room's settings is on: captions hidden, the "Starting soon"
-// message showing, a language chosen.
+// message showing, a language scene in use.
 const settingOn = (feedbackId: string, options: PresetFeedback['options'] = {}): PresetFeedback => ({
 	feedbackId,
 	options,
@@ -192,36 +193,24 @@ export function UpdatePresets(self: ModuleInstance): void {
 		presets[signal.id] = preset
 	}
 
-	const languages = self.inputLanguages
-	for (const language of languages) {
-		const preset: CompanionPresetDefinition = {
+	// The languages the room has right now, as a scene button: set the room up
+	// for a service in the dashboard, then drop this on a page to keep it.
+	const scene = sceneOfRoom(self.settings)
+	if (scene) {
+		const options = sceneOptions(scene)
+		presets['language_scene'] = {
 			type: 'button',
-			category: 'Languages',
-			name: language.label,
+			category: 'Language scenes',
+			name: "The room's languages now",
 			style: {
-				size: 12,
+				size: 'auto',
 				bgcolor: combineRgb(0, 0, 0),
 				color: combineRgb(255, 255, 255),
-				text: language.label,
+				text: ['Scene', scene.language, scene.translations.join(' ')].filter(Boolean).join('\\n'),
 			},
-			steps: [
-				{
-					down: [
-						{
-							actionId: 'language_select',
-							options: {
-								language: language.id,
-							},
-						},
-					],
-					up: [],
-				},
-			],
-			// Lit while it is the language the room will listen for.
-			feedbacks: [settingOn('language_selected', { language: language.id })],
+			steps: [{ down: [{ actionId: 'languages_set', options }], up: [] }],
+			feedbacks: [settingOn('languages_active', options), failed(LANGUAGES_KIND, 'Scene\\nfailed')],
 		}
-
-		presets[language.id] = preset
 	}
 
 	self.setPresetDefinitions(presets)

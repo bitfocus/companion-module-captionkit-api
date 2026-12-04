@@ -1,6 +1,7 @@
 import { combineRgb } from '@companion-module/base'
 import type { ModuleInstance } from './main.js'
-import { FAILURE_SHOW_MS, LANGUAGE_KIND, SIMPLE_SIGNALS, TRANSLATION_KIND } from './constants.js'
+import { sceneFields, sceneFromOptions, sceneIsActive } from './scene.js'
+import { FAILURE_SHOW_MS, LANGUAGE_KIND, LANGUAGES_KIND, SIMPLE_SIGNALS, TRANSLATION_KIND } from './constants.js'
 
 export function UpdateFeedbacks(self: ModuleInstance): void {
 	self.setFeedbackDefinitions({
@@ -76,6 +77,19 @@ export function UpdateFeedbacks(self: ModuleInstance): void {
 			},
 		},
 
+		languages_active: {
+			name: 'Language scene is active',
+			description:
+				'On while the room\'s languages are exactly these: the transcription language, the translation languages and which of them are spoken. Give it the same choices as a button\'s "Set language scene" action and the button shows when its scene is the one in use.',
+			type: 'boolean',
+			defaultStyle: {
+				bgcolor: combineRgb(0, 102, 204),
+				color: combineRgb(255, 255, 255),
+			},
+			options: sceneFields(self.inputLanguages, self.outputLanguages, 'Any'),
+			callback: (feedback) => sceneIsActive(sceneFromOptions(feedback.options), self.settings),
+		},
+
 		action_failed: {
 			name: 'Last action failed',
 			description: `On for ${FAILURE_SHOW_MS / 1000} seconds after CaptionKit could not do what a button asked. The reason is in the last_error variable.`,
@@ -94,6 +108,7 @@ export function UpdateFeedbacks(self: ModuleInstance): void {
 						...SIMPLE_SIGNALS.map(({ id, label }) => ({ id, label })),
 						{ id: LANGUAGE_KIND, label: 'Set transcription language' },
 						{ id: TRANSLATION_KIND, label: 'Add or remove a translation language' },
+						{ id: LANGUAGES_KIND, label: 'Set language scene' },
 					],
 					default: 'any',
 				},

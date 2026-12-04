@@ -1,11 +1,19 @@
 import { InstanceStatus } from '@companion-module/base'
 import type { ModuleInstance } from './main.js'
-import { LANGUAGE_KIND, SIMPLE_SIGNALS, START_SIGNAL, STOP_SIGNAL, TRANSLATION_KIND } from './constants.js'
+import {
+	LANGUAGE_KIND,
+	LANGUAGES_KIND,
+	SIMPLE_SIGNALS,
+	START_SIGNAL,
+	STOP_SIGNAL,
+	TRANSLATION_KIND,
+} from './constants.js'
 import {
 	ApiError,
 	addTranslationRequest,
 	apiRequest,
 	languageRequest,
+	languagesRequest,
 	removeTranslationRequest,
 	roomRequest,
 	signalRequest,
@@ -13,6 +21,7 @@ import {
 	type Room,
 	type RoomSettings,
 } from './api.js'
+import { sceneFields, sceneFromOptions } from './scene.js'
 
 // Refusals that mean the room is already as the button wants it.
 const HARMLESS_CODES = ['already_live', 'not_live']
@@ -265,6 +274,21 @@ export function UpdateActions(self: ModuleInstance): void {
 					TRANSLATION_KIND,
 					`Remove translation language ${language}`,
 					removeTranslationRequest(self.room, language),
+				)
+			},
+		},
+
+		languages_set: {
+			name: 'Set language scene',
+			description:
+				'Sets the transcription language, the translation languages and which of them are spoken, in one go: the languages for one kind of service on one button. The two lists replace what the room has, so leave them empty for none. Takes effect from the next time captions start.',
+			options: sceneFields(self.inputLanguages, self.outputLanguages, 'Leave as it is'),
+			callback: async (event) => {
+				await send(
+					self,
+					LANGUAGES_KIND,
+					'Set language scene',
+					languagesRequest(self.room, sceneFromOptions(event.options)),
 				)
 			},
 		},
