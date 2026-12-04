@@ -142,7 +142,7 @@ export function languageRequest(room: string, language: string): ApiRequest {
 
 /** All of a room's languages, set together. Every spoken language has to be one of the translations. */
 export interface LanguageScene {
-	/** The transcription language; left out, the room's stays as it is. */
+	/** The speaker language; left out, the room's stays as it is. */
 	language?: string
 	translations: string[]
 	audioTranslations: string[]

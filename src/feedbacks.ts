@@ -15,6 +15,58 @@ export function UpdateFeedbacks(self: ModuleInstance): void {
 			options: [],
 			callback: () => self.broadcastLive,
 		},
+		speaker_language_live: {
+			name: 'Speaker language is live',
+			description:
+				'On while captions are running in this speaker language. A running session keeps the language it started with.',
+			type: 'boolean',
+			defaultStyle: {
+				bgcolor: combineRgb(204, 0, 0),
+				color: combineRgb(255, 255, 255),
+			},
+			options: [
+				{
+					id: 'language',
+					type: 'dropdown',
+					label: 'Language',
+					choices: self.inputLanguages,
+					default: 'en',
+				},
+			],
+			callback: (feedback) => {
+				const language = feedback.options.language
+
+				if (typeof language !== 'string' || !language) return false
+
+				return !!self.broadcastLive && self.broadcastStatus?.options.language === language
+			},
+		},
+		translation_language_live: {
+			name: 'Translation language is live',
+			description:
+				'On while captions are running and being translated into this language. A running session keeps the translations it started with.',
+			type: 'boolean',
+			defaultStyle: {
+				bgcolor: combineRgb(0, 204, 0),
+				color: combineRgb(255, 255, 255),
+			},
+			options: [
+				{
+					id: 'language',
+					type: 'dropdown',
+					label: 'Language',
+					choices: self.outputLanguages,
+					default: 'es',
+				},
+			],
+			callback: (feedback) => {
+				const language = feedback.options.language
+
+				if (typeof language !== 'string' || !language) return false
+
+				return !!self.broadcastLive && !!self.broadcastStatus?.options.translations?.includes(language)
+			},
+		},
 
 		session_starting: {
 			name: 'Captions are starting',
@@ -54,9 +106,8 @@ export function UpdateFeedbacks(self: ModuleInstance): void {
 		},
 
 		language_selected: {
-			name: 'Transcription language is',
-			description:
-				"On while this is the room's transcription language: the one the next caption session will listen for.",
+			name: 'Speaker language is',
+			description: "On while this is the room's speaker language: the one the next caption session will listen for.",
 			type: 'boolean',
 			defaultStyle: {
 				bgcolor: combineRgb(0, 102, 204),
@@ -80,7 +131,7 @@ export function UpdateFeedbacks(self: ModuleInstance): void {
 		languages_active: {
 			name: 'Language scene is active',
 			description:
-				'On while the room\'s languages are exactly these: the transcription language, the translation languages and which of them are spoken. Give it the same choices as a button\'s "Set language scene" action and the button shows when its scene is the one in use.',
+				'On while the room\'s languages are exactly these: the speaker language, the translation languages and which of them are spoken. Give it the same choices as a button\'s "Set language scene" action and the button shows when its scene is the one in use.',
 			type: 'boolean',
 			defaultStyle: {
 				bgcolor: combineRgb(0, 102, 204),
@@ -106,7 +157,7 @@ export function UpdateFeedbacks(self: ModuleInstance): void {
 					choices: [
 						{ id: 'any', label: 'Any action' },
 						...SIMPLE_SIGNALS.map(({ id, label }) => ({ id, label })),
-						{ id: LANGUAGE_KIND, label: 'Set transcription language' },
+						{ id: LANGUAGE_KIND, label: 'Set speaker language' },
 						{ id: TRANSLATION_KIND, label: 'Add or remove a translation language' },
 						{ id: LANGUAGES_KIND, label: 'Set language scene' },
 					],

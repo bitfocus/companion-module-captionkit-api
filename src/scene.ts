@@ -11,12 +11,12 @@ import type { LanguageScene, RoomSettings } from './api.js'
 // also spoken aloud. One action sets a scene and one feedback shows it, and
 // both describe it with the same fields.
 
-// The transcription language choice that leaves it out of the scene.
+// The speaker language choice that leaves it out of the scene.
 const ANY_LANGUAGE = 'keep'
 
 /**
  * The fields that describe a scene. `anyLanguage` labels the choice that
- * leaves the transcription language out. Only languages with a voice are
+ * leaves the speaker language out. Only languages with a voice are
  * offered as spoken audio.
  */
 export function sceneFields(
@@ -27,7 +27,7 @@ export function sceneFields(
 		{
 			id: 'language',
 			type: 'dropdown',
-			label: 'Transcription language',
+			label: 'Speaker language',
 			choices: [{ id: ANY_LANGUAGE, label: anyLanguage }, ...languages.input],
 			default: ANY_LANGUAGE,
 		},
@@ -92,7 +92,7 @@ export function sceneOfRoom(settings: RoomSettings | null): LanguageScene | null
 
 const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((item) => b.includes(item))
 
-/** Whether a room is set to exactly this scene. A scene without a transcription language matches any. */
+/** Whether a room is set to exactly this scene. A scene without a speaker language matches any. */
 export function sceneIsActive(scene: LanguageScene, settings: RoomSettings | null): boolean {
 	const room = sceneOfRoom(settings)
 	if (!room) return false

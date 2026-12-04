@@ -199,7 +199,7 @@ export function UpdateActions(self: ModuleInstance): void {
 		},
 
 		language_select: {
-			name: 'Set transcription language',
+			name: 'Set speaker language',
 			options: [
 				{
 					id: 'language',
@@ -211,12 +211,7 @@ export function UpdateActions(self: ModuleInstance): void {
 			],
 			callback: async (event) => {
 				const language = String(event.options.language)
-				await send(
-					self,
-					LANGUAGE_KIND,
-					`Set transcription language to ${language}`,
-					languageRequest(self.room, language),
-				)
+				await send(self, LANGUAGE_KIND, `Set speaker language to ${language}`, languageRequest(self.room, language))
 			},
 		},
 
@@ -281,7 +276,7 @@ export function UpdateActions(self: ModuleInstance): void {
 		languages_set: {
 			name: 'Set language scene',
 			description:
-				'Sets the transcription language, the translation languages and which of them are spoken, in one go: the languages for one kind of service on one button. The two lists replace what the room has, so leave them empty for none. Takes effect from the next time captions start.',
+				'Sets the speaker language, the translation languages and which of them are spoken, in one go: the languages for one kind of service on one button. The two lists replace what the room has, so leave them empty for none. Takes effect from the next time captions start.',
 			options: sceneFields(sceneLanguages(self), 'Leave as it is'),
 			callback: async (event) => {
 				await send(

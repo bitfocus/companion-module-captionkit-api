@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import { UpdateActions } from '../dist/actions.js'
 import { UpdateFeedbacks } from '../dist/feedbacks.js'
 import { variableValues } from '../dist/variables.js'
+import { UpgradeScripts } from '../dist/upgrades.js'
 import { FAILURE_SHOW_MS, SIMPLE_SIGNALS } from '../dist/constants.js'
 import { getLanguagesFromAPI } from '../dist/languages.js'
 import { createFakeApi, GOOD_KEY, live, until } from './fake-api.js'
@@ -345,6 +346,39 @@ test('the live feedback follows the room', () => {
 	assert.equal(feedback('session_live'), false)
 	self.broadcastLive = true
 	assert.equal(feedback('session_live'), true)
+})
+
+test('the "is live" language feedbacks follow the running session, not the room\'s settings', () => {
+	const speaker = (language) => feedback('speaker_language_live', { language })
+	const translation = (language) => feedback('translation_language_live', { language })
+
+	// Set on the room, but nothing is running.
+	self.settings = { language: 'en', translations: ['es'] }
+	assert.equal(speaker('en'), false)
+	assert.equal(translation('es'), false)
+
+	// Running in English with Spanish, whatever the room is set to since.
+	self.broadcastLive = true
+	self.broadcastStatus = live().status
+	self.settings = { language: 'fr', translations: ['ko'] }
+	assert.equal(speaker('en'), true)
+	assert.equal(speaker('fr'), false)
+	assert.equal(translation('es'), true)
+	assert.equal(translation('ko'), false)
+})
+
+test('a "Toggle Captions" action from before v1.3 becomes the toggle for captions', () => {
+	const actions = [
+		{ id: 'a1', controlId: 'c1', actionId: 'toggle_captions', options: {} },
+		{ id: 'a2', controlId: 'c1', actionId: 'send_signal', options: { signal: 'captions:stream:clear' } },
+	]
+	const upgrade = UpgradeScripts.at(-1)
+	const result = upgrade({}, { config: null, secrets: null, actions, feedbacks: [] })
+
+	assert.deepEqual(result.updatedActions, [
+		{ id: 'a1', controlId: 'c1', actionId: 'toggle', options: { what: 'captions' } },
+	])
+	assert.deepEqual(result.updatedFeedbacks, [])
 })
 
 test("the settings feedbacks follow the room's settings", () => {

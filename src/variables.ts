@@ -8,7 +8,7 @@ export function UpdateVariableDefinitions(self: ModuleInstance): void {
 		{ variableId: 'starting', name: 'Captions starting, waiting on the dashboard (true/false)' },
 		{ variableId: 'status_text', name: 'Caption session status (LIVE/STARTING/OFFLINE)' },
 		{ variableId: 'room_name', name: "The room's name" },
-		{ variableId: 'language', name: 'Transcription language: of the running session, or the next one' },
+		{ variableId: 'language', name: 'Speaker language: of the running session, or the next one' },
 		{ variableId: 'translations', name: 'Translation languages: of the running session, or the next one' },
 		{ variableId: 'captions_visible', name: 'Captions shown, not hidden (true/false)' },
 		{ variableId: 'starting_soon_message', name: '"Starting soon" message on (true/false)' },
