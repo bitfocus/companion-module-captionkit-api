@@ -9,7 +9,7 @@ export function UpdateFeedbacks(self: ModuleInstance): void {
 			name: 'Caption session is live',
 			type: 'boolean',
 			defaultStyle: {
-				bgcolor: combineRgb(204, 0, 0),
+				bgcolor: combineRgb(239, 68, 68),
 				color: combineRgb(255, 255, 255),
 			},
 			options: [],

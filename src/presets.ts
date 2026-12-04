@@ -7,6 +7,15 @@ import {
 import type { ModuleInstance } from './main.js'
 import { LANGUAGES_KIND, SIMPLE_SIGNALS, START_SIGNAL, STOP_SIGNAL } from './constants.js'
 import { sceneOfRoom, sceneOptions } from './scene.js'
+import {
+	ICON_NONE,
+	ICON_START,
+	ICON_STARTING_MUTED,
+	ICON_STATUS_OFF,
+	ICON_STATUS_ON,
+	ICON_STOP,
+	ICON_STOP_RED,
+} from './icons.js'
 
 type PresetFeedback = CompanionPresetFeedback
 
@@ -15,7 +24,7 @@ const live = {
 	feedbackId: 'session_live',
 	options: {},
 	style: {
-		bgcolor: combineRgb(204, 0, 0),
+		bgcolor: combineRgb(239, 68, 68),
 		color: combineRgb(255, 255, 255),
 	},
 } satisfies PresetFeedback
@@ -54,6 +63,20 @@ const failed = (kind: string, text: string): PresetFeedback => ({
 	},
 })
 
+// On a button that shows an icon: the feedback's colour behind an icon of its
+// own, that icon alone on the button's own colour, or the feedback's text and
+// colours with the icon out of the way.
+const withIcon = (feedback: PresetFeedback, png64: string): PresetFeedback => ({
+	...feedback,
+	style: { ...feedback.style, png64 },
+})
+const iconAlone = (feedback: PresetFeedback, png64: string): PresetFeedback => ({
+	feedbackId: feedback.feedbackId,
+	options: feedback.options,
+	style: { png64 },
+})
+const insteadOfIcon = (feedback: PresetFeedback): PresetFeedback => withIcon(feedback, ICON_NONE)
+
 export function UpdatePresets(self: ModuleInstance): void {
 	const presets: CompanionPresetDefinitions = {
 		captionStatus: {
@@ -63,8 +86,9 @@ export function UpdatePresets(self: ModuleInstance): void {
 			style: {
 				size: 14,
 				bgcolor: combineRgb(0, 0, 0),
-				color: combineRgb(102, 102, 102),
-				text: 'Captions\\nOFFLINE',
+				color: combineRgb(255, 255, 255),
+				text: '',
+				png64: ICON_STATUS_OFF,
 			},
 			steps: [
 				{
@@ -74,8 +98,8 @@ export function UpdatePresets(self: ModuleInstance): void {
 			],
 			feedbacks: [
 				// Later feedbacks win, so live shows over starting.
-				{ ...starting, style: { ...starting.style, text: 'Captions\\nSTARTING' } },
-				{ ...live, style: { ...live.style, text: 'Captions\\nLIVE' } },
+				iconAlone(starting, ICON_STARTING_MUTED),
+				iconAlone(live, ICON_STATUS_ON),
 			],
 		},
 
@@ -87,13 +111,14 @@ export function UpdatePresets(self: ModuleInstance): void {
 				size: 14,
 				bgcolor: combineRgb(0, 0, 0),
 				color: combineRgb(255, 255, 255),
-				text: 'Start\\ncaptions',
+				text: '',
+				png64: ICON_START,
 			},
 			steps: [{ down: [{ actionId: 'toggle', options: { what: 'captions' } }], up: [] }],
 			feedbacks: [
-				{ ...starting, style: { ...starting.style, text: 'Starting…' } },
-				{ ...live, style: { ...live.style, text: 'Stop\\ncaptions' } },
-				failed(START_SIGNAL, 'Start\\nfailed'),
+				iconAlone(starting, ICON_STARTING_MUTED),
+				withIcon(live, ICON_STOP),
+				insteadOfIcon(failed(START_SIGNAL, 'Start\\nfailed')),
 			],
 		},
 
@@ -150,18 +175,17 @@ export function UpdatePresets(self: ModuleInstance): void {
 		},
 	}
 
-	// Start/stop buttons double as a tally light for the live session, and
-	// the start button shows a start on its way or one that failed. The hide
-	// and "Starting soon" buttons light up while theirs is how the room is.
+	// The hide and "Starting soon" buttons light up while theirs is how the
+	// room is. The start button shows a start that failed.
 	const signalFeedbacks: Record<string, PresetFeedback[]> = {
 		'captions:visibility:hide': [hidden],
 		'captions:pending:on': [startingSoon],
-		[START_SIGNAL]: [
-			{ ...starting, style: { ...starting.style, text: 'Starting…' } },
-			live,
-			failed(START_SIGNAL, 'Start\\nfailed'),
-		],
-		[STOP_SIGNAL]: [live],
+		[START_SIGNAL]: [insteadOfIcon(failed(START_SIGNAL, 'Start\\nfailed'))],
+	}
+	// The start and stop buttons are their icons, which carry their own labels.
+	const signalIcons: Record<string, string> = {
+		[START_SIGNAL]: ICON_START,
+		[STOP_SIGNAL]: ICON_STOP_RED,
 	}
 
 	for (const signal of SIMPLE_SIGNALS) {
@@ -173,7 +197,7 @@ export function UpdatePresets(self: ModuleInstance): void {
 				size: 14,
 				bgcolor: combineRgb(0, 0, 0),
 				color: combineRgb(255, 255, 255),
-				text: signal.buttonText,
+				...(signalIcons[signal.id] ? { text: '', png64: signalIcons[signal.id] } : { text: signal.buttonText }),
 			},
 			steps: [
 				{
